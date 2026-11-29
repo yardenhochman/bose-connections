@@ -70,6 +70,14 @@ public class CoreTest {
    check("and the command is sent once",(connect?h.connects:h.disconnects)==1,connect+" "+h.connects+" "+h.disconnects);
   }
   BluetoothSocket.factory=null;
+  // The last overview is one value (content and age): a state fullState builds is fresh, a forgotten one is not reusable.
+  {JSONObject cs=new JSONObject().put("controller","pc").put("reachable",true).put("devices",new JSONArray());
+   JSONObject view=new JSONObject().put("controllers",new JSONArray().put(cs)).put("roles",new JSONObject()).put("devices",new JSONArray());
+   Core.LAST=new Core.Seen(view,System.nanoTime()-60_000_000_000L);
+   check("an overview older than 5 s is not reused",Core.reusable("")==null,"");
+   JSONObject built=Core.fullState(context(dir,true),new JSONObject().put("devices",new JSONArray()).put("observed",1.0),"pc",view);
+   check("a state built from a read is fresh and reusable",Core.reusable("")==built,String.valueOf(Core.LAST));
+   Core.LAST=null;check("forgetting it leaves nothing to reuse",Core.reusable("")==null,"");}
   System.out.println((failures==0?"PASS":"FAIL")+" android core: "+count+" checks, "+failures+" failures");
   System.exit(failures==0?0:1);
  }

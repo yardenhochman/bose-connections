@@ -10,7 +10,12 @@ import java.util.concurrent.*;
 public class Core {
  static final Object LOCK=new Object();
  static final long PRELUDE_TTL_MS=5000,POLL_MS=150,DISCONNECT_WAIT_MS=4000,CONNECT_WAIT_MS=10000,EXCLUDE_GRACE_MS=5000;
- static volatile JSONObject LAST_OVERVIEW;static volatile long LAST_OVERVIEW_AT=Long.MIN_VALUE;
+ /** The last good overview with the time it was taken: one value, so its content and its age cannot disagree (route reuses it for PRELUDE_TTL_MS). */
+ static final class Seen{final JSONObject json;final long at;Seen(JSONObject json,long at){this.json=json;this.at=at;}}
+ static volatile Seen LAST;
+ static void remember(JSONObject state){LAST=new Seen(state,System.nanoTime());}
+ /** The last overview when it is recent enough and has a controller other than drop; else null. */
+ static JSONObject reusable(String drop)throws Exception{Seen s=LAST;return s!=null&&System.nanoTime()-s.at<=TimeUnit.MILLISECONDS.toNanos(PRELUDE_TTL_MS)&&usable(s.json,drop)?s.json:null;}
  static volatile boolean IDENT_OK=false,LOCAL_OK=false;
  static class Unreachable extends IOException {Unreachable(Exception cause){super(cause.getMessage()==null?cause.getClass().getSimpleName():cause.getMessage(),cause);}}
  static void timing(String action,String outcome,String target,String mode,Map<String,Long> phases,long totalMs){
@@ -155,7 +160,7 @@ public class Core {
    if(state.optBoolean("reachable")){reachable=true;if(state.optDouble("observed",0)>=freshest){freshest=state.optDouble("observed",0);devices=state.getJSONArray("devices");battery=state.opt("battery");noise=state.opt("noise");}JSONArray ds=state.getJSONArray("devices");for(int i=0;i<ds.length();i++){JSONObject d=ds.getJSONObject(i);if(d.optBoolean("current"))roles.put(state.getString("controller"),d.getString("address"));}}
   }
   JSONObject result=new JSONObject().put("controllers",states).put("devices",devices).put("roles",roles).put("reachable",reachable).put("battery",battery).put("capacity",2).put("here","phone").put("observed",freshest).put("cached",false).put("noise",noise==null?JSONObject.NULL:noise);
-  if(reachable){snapshot(c,result);LAST_OVERVIEW=result;LAST_OVERVIEW_AT=System.nanoTime();}
+  if(reachable){snapshot(c,result);remember(result);}
   else{
    // Nobody read the headset: keep showing the last known slots, marked cached, instead of "connected to nothing".
    File f=new File(c.getFilesDir(),"snapshot.json");
@@ -173,7 +178,7 @@ public class Core {
  }
  /** Overview-shaped state: a verified headset read merged with the latest known controllers and roles. */
  static JSONObject fullState(Context c,JSONObject read,String source,JSONObject view)throws Exception{
-  JSONObject base=view!=null?view:LAST_OVERVIEW;if(base==null){File f=new File(c.getFilesDir(),"snapshot.json");if(f.exists())try(FileInputStream in=new FileInputStream(f)){base=new JSONObject(read(in,65536));}catch(Exception ignored){}}
+  Seen last=LAST;JSONObject base=view!=null?view:last==null?null:last.json;if(base==null){File f=new File(c.getFilesDir(),"snapshot.json");if(f.exists())try(FileInputStream in=new FileInputStream(f)){base=new JSONObject(read(in,65536));}catch(Exception ignored){}}
   double observed=read.optDouble("observed",System.currentTimeMillis()/1000.0);if(Double.isNaN(observed)||observed==0)observed=System.currentTimeMillis()/1000.0;
   JSONObject entry=new JSONObject().put("controller",source).put("node",source.equals("phone")?"Phone":source).put("reachable",true).put("observed",observed).put("devices",read.getJSONArray("devices")).put("battery",read.has("battery")?read.get("battery"):JSONObject.NULL).put("noise",read.has("noise")?read.get("noise"):JSONObject.NULL);
   JSONArray controllers=new JSONArray();boolean replaced=false;JSONArray old=base==null?null:base.optJSONArray("controllers");
@@ -184,7 +189,7 @@ public class Core {
   JSONArray ds=read.getJSONArray("devices");for(int i=0;i<ds.length();i++){JSONObject d=ds.getJSONObject(i);if(d.optBoolean("current"))roles.put(source,d.getString("address"));}
   JSONObject known=config(c).optJSONObject("roles");
   JSONObject result=new JSONObject().put("controllers",controllers).put("devices",ds).put("roles",roles).put("reachable",true).put("battery",entry.get("battery")).put("capacity",2).put("here","phone").put("known_roles",known==null?new JSONObject():known).put("observed",observed).put("cached",false).put("noise",entry.get("noise"));
-  snapshot(c,result);if(LAST_OVERVIEW==null)LAST_OVERVIEW_AT=Long.MIN_VALUE;LAST_OVERVIEW=result;
+  snapshot(c,result);remember(result);
   return result;
  }
  static JSONObject awaitRead(Client client,String target,boolean wantConnected,long waitMs,long startNs)throws Exception{
@@ -259,10 +264,9 @@ public class Core {
   long start=System.nanoTime(),budget=data.has("budget_ms")?data.optLong("budget_ms",90000):90000;data.remove("budget_ms");
   String rid=Switcher.cleanId(data.optString("request_id",null));data.remove("request_id");if(rid!=null)data.put("request_id",rid);
   if(!Switcher.SOURCES.contains(data.optString("source")))data.remove("source");
-  if(data.optString("action").equals("noise")&&LOCAL_OK){try{return action(c,data,0,"skipped");}catch(Unreachable ignored){LAST_OVERVIEW_AT=Long.MIN_VALUE;}}
+  if(data.optString("action").equals("noise")&&LOCAL_OK){try{return action(c,data,0,"skipped");}catch(Unreachable ignored){LAST=null;}}
   String drop=data.getString("action").equals("connect")?data.optString("replace"):data.optString("address");
-  JSONObject view=null;String mode="fresh";JSONObject last=LAST_OVERVIEW;
-  if(last!=null&&LAST_OVERVIEW_AT!=Long.MIN_VALUE&&(System.nanoTime()-LAST_OVERVIEW_AT)<=TimeUnit.MILLISECONDS.toNanos(PRELUDE_TTL_MS)&&usable(last,drop)){view=last;mode="reused";}
+  JSONObject view=reusable(drop);String mode=view==null?"fresh":"reused";
   if(view==null)view=overview(c,drop,budget);
   long preludeMs=(System.nanoTime()-start)/1000000;
   JSONArray anchors=new JSONArray();JSONObject roles=view.getJSONObject("roles");Iterator<String> it=roles.keys();while(it.hasNext())anchors.put(roles.getString(it.next()));data.put("anchors",anchors);
@@ -282,7 +286,7 @@ public class Core {
    };
    // Same prelude and controller choice as override(): the phone may hold no slot, so a PC or Mac controller may have to do the work.
    return Switcher.switchHere(new Switcher.Mesh(){
-    public JSONObject overview(boolean reuse,long budgetMs)throws Exception{JSONObject last=LAST_OVERVIEW;if(reuse&&last!=null&&LAST_OVERVIEW_AT!=Long.MIN_VALUE&&(System.nanoTime()-LAST_OVERVIEW_AT)<=TimeUnit.MILLISECONDS.toNanos(PRELUDE_TTL_MS)&&usable(last,""))return last;return Core.overview(c,"",budgetMs);}
+    public JSONObject overview(boolean reuse,long budgetMs)throws Exception{JSONObject last=reuse?reusable(""):null;if(last!=null)return last;return Core.overview(c,"",budgetMs);}
     public JSONObject override(JSONObject data)throws Exception{return route(c,data);}
    },env,source,requestId,replace);
   }
