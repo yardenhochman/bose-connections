@@ -8,6 +8,7 @@ static NSString *const BosePending=@"Connecting…",*const BoseReplacing=@"Repla
 // Request deadlines (docs/state-machines.md 6b): a change may wait out a 150 s switch on the controller; a hung noise write or read must not hold the scheduler that long.
 static const NSTimeInterval BoseChangeDeadline=160,BoseNoiseDeadline=20,BoseReadDeadline=30;
 // Texts of the input rule shared with web/app.js (docs/state-machines.md 5, 6b).
+static NSString *const BoseRequestTimeout=@"Controller timed out";
 static NSString *const BoseNoiseDropped=@"Noise change not sent: the headphones aren’t reachable now",*const BoseHeldChange=@"applies when the change ends",*const BoseHeldSwitch=@"applies when the switch ends";
 static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*const BoseErrTimeout=@"Took too long to switch",*const BoseErrUnverified=@"The headphones didn’t confirm the switch",*const BoseErrKeepOne=@"Can’t replace that one: keep a phone, PC or Mac connected",*const BoseErrNoAudio=@"Connected, but no sound from the headphones",*const BoseErrAudioNotMoved=@"Headphones connected, but PC audio didn’t switch",*const BoseErrForgotten=@"The headphones forgot this PC · hold their Bluetooth button until “Ready to connect”";
 @interface WeakScript : NSObject <WKScriptMessageHandler>
@@ -210,7 +211,7 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
    if(self.snapshot){NSMutableDictionary *old=[self.snapshot mutableCopy];old[@"cached"]=@YES;self.snapshot=old;}
    if(!self.snapshot)[self say:error error:YES];
   }else{self.snapshot=json;NSUInteger n=0;for(NSDictionary *d in json[@"devices"]?:@[])if([d[@"connected"] boolValue])n++;if(n<2)self.busySlots=nil;}
-  [self rebuildMenu];
+  [self rebuildMenu];[self pump];  // a Refresh clicked during this read asked for one more
  }];
 }
 - (void)menuWillOpen:(NSMenu *)menu {[self refreshMenu];}
@@ -319,7 +320,8 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
   if(state&&self.snapshot&&![state[@"devices"] count]){NSMutableDictionary *merged=[self.snapshot mutableCopy];if(state[@"noise"])merged[@"noise"]=state[@"noise"];if(state[@"battery"]&&state[@"battery"]!=[NSNull null])merged[@"battery"]=state[@"battery"];self.snapshot=merged;}
   else if(state)self.snapshot=state;
   self.changes++;BOOL ok=!error&&[json[@"ok"] boolValue]&&[json[@"verified"] boolValue];
-  if(!ok)[self say:[self failureText:json error:error retry:NO] error:YES];
+  // A noise write that timed out is not a switch: "Controller timed out", not "Took too long to switch".
+  if(!ok)[self say:!json[@"error_key"]&&[error containsString:@"timed out"]?BoseRequestTimeout:[self failureText:json error:error retry:NO] error:YES];
   else if(!BoseValue(self.noiseM,@"queued"))[self say:@"Noise cancellation updated" error:NO];
   [self changeEnded:!ok state:state];
   self.noiseM=BoseNoiser(self.noiseM,@{@"type":ok?@"ok":@"fail"});

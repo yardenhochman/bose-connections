@@ -144,6 +144,7 @@
     "next_connect": "Connects next",
     "next_disconnect": "Disconnects next",
     "next_here": "Moves here next",
+    "request_timeout": "Controller timed out",
     "flight_connect": "Connecting…",
     "flight_disconnect": "Disconnecting…"
   }

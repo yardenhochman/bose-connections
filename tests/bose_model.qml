@@ -324,7 +324,7 @@ Item {
     check(fm.notice && fm.notice.text === fm.messages.errors.unreachable, "noise failure: connect error text, not the raw message: " + JSON.stringify(fm.notice))
     fm.ancLastStart = 0; fm.setNoise(4, true)
     f.held.shift().done({timeout: true, message: "No answer from the Bose helper."}, null)
-    check(fm.notice && fm.notice.text === fm.messages.errors.timeout, "noise timeout: connect error text: " + JSON.stringify(fm.notice))
+    check(fm.notice && fm.notice.text === "Controller timed out", "noise timeout: not the switch wording: " + JSON.stringify(fm.notice))
     fm.destroy()
   }
   function fixNoiseRejected() {

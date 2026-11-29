@@ -526,7 +526,8 @@ QtObject {
       m.noiseSend({type: ok ? "ok" : "fail"})
       if (m.anc.kind === "idle" || !ok) {
         m.notice = ok ? {tone: "ok", text: "Noise cancellation updated"}
-                      : {tone: "error", text: err || (json && (json.error || json.message)) ? m.errorText(err, json) : "Noise change not verified."}
+                      : {tone: "error", text: err && err.timeout && !(json && json.error_key) ? "Controller timed out"   // a noise write is not a switch
+                                            : err || (json && (json.error || json.message)) ? m.errorText(err, json) : "Noise change not verified."}
       }
       m.drain()
     }, noiseTimeoutMs)
