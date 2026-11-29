@@ -67,7 +67,7 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
  check(!await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),'Mobile horizontal overflow (offline)');
 
  // Live check found no controller that reaches the headset: last-known slots, reasons per controller
- cur={...overview([DEV.phone.address]),reachable:false,cached:true,checked:Date.now()/1000,observed:Math.floor(Date.now()/1000)-3*3600,
+ cur={...overview([DEV.phone.address]),reachable:false,cached:true,checked:Date.now()/1000,observed:Math.floor(Date.now()/1000)-Math.min(3*3600,Math.max(60,Math.floor((Date.now()-new Date().setHours(0,0,0,0))/1000)-60)),
   controllers:[{controller:'pc',reachable:false,link:false,error:'Headset is not connected to this PC'},{controller:'phone',reachable:false,error:'Controller unavailable: ConnectionRefusedError'},{controller:'mac',reachable:false,error:'Controller unavailable: TimeoutError'}]};
  await page.setViewportSize({width:390,height:844});await page.reload();
  await page.getByText('Not reachable · last known',{exact:false}).waitFor();await ready();
@@ -398,7 +398,8 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
  await sw.getByText(M.errors.keep_one,{exact:true}).waitFor();
  // Use here during a noise write: queued (not disabled), the same tap again cancels, then it goes when the write ends
  cur=overview([DEV.phone.address]);await sw.goto(base);await sw.getByText('Live · just now').waitFor();await ready(sw);
- posts.length=0;switchPosts.length=0;overrideHandler=async b=>{await sleep(900);cur=overview([DEV.phone.address],{level:b.level,enabled:b.enabled});return {ok:true,verified:true,message:'Noise cancellation updated',state:cur};};
+ posts.length=0;switchPosts.length=0;let releaseWrite,wroteAt=0;const writeHeld=new Promise(r=>{releaseWrite=r;}); // the fake noise write stays open until the test lets it answer
+ overrideHandler=async b=>{await writeHeld;cur=overview([DEV.phone.address],{level:b.level,enabled:b.enabled});wroteAt=Date.now();return {ok:true,verified:true,message:'Noise cancellation updated',state:cur};};
  switchHandler=async()=>{await sleep(300);cur=overview([DEV.phone.address,DEV.pc.address],cur.noise);return {ok:true,verified:true,message:M.ok,state:cur};};
  await sw.locator('#noise-level').evaluate(el=>{el.value='2';el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));});
  await sw.getByText('Setting level 2…').waitFor({timeout:200});
@@ -408,8 +409,9 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
  await settle();await shot(sw,'pending/phone-light-queued-here.png');
  await sw.locator('#use-here').click();check((await sw.locator('#use-here').textContent())==='Use here'&&await sw.locator('.cup.queued').count()===0,'The same tap again cancels it');
  await sw.locator('#use-here').click();
+ check(switchPosts.length===0,'Nothing is sent to the switch while the noise write is open');releaseWrite();
  await sw.getByText(M.ok,{exact:true}).waitFor({timeout:5000});
- check(switchPosts.length===1&&switchPosts[0].at>=posts[0].at+850,'The queued Use here is sent once, after the noise write answered');
+ check(switchPosts.length===1&&wroteAt>0&&switchPosts[0].at>=wroteAt,'The queued Use here is sent once, after the noise write answered');
  check(await sw.locator('.cup',{hasText:'Desktop PC'}).count()===1,'Use here landed');
  // Android WebView: the bridge's switchHere is used when present, with the same reply shape
  await sw.addInitScript(()=>{window.__switched=[];window.Android={request:(id,p,d)=>fetch(p,d?{method:'POST',headers:{'Content-Type':'application/json'},body:d}:{}).then(r=>r.text()).then(t=>window.finishRequest(id,t)),
