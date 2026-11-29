@@ -70,7 +70,7 @@ public class Core {
   static class ReadTimeout extends IOException {ReadTimeout(){super("No acknowledgement; verify state without repeating the command");}}
   byte[] exact(int n,long deadline)throws Exception {
    byte[] b=new byte[n];int pos=0;
-   while(pos<n){if(System.nanoTime()>deadline){if(pos==0)throw new ReadTimeout();throw new IOException("Incomplete Bluetooth response");}
+   while(pos<n){if(System.nanoTime()>deadline)throw new ReadTimeout();
     int available=in.available();if(available==0){Thread.sleep(10);continue;}int got=in.read(b,pos,Math.min(available,n-pos));if(got<0)throw new IOException("Headset closed the connection");pos+=got;
    }return b;
   }
@@ -118,7 +118,7 @@ public class Core {
    out.write(new byte[]{4,8,5,1,1});out.flush();long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(1000);
    try{for(int count=0;count<100;count++){byte[] h=exact(4,deadline);exact(h[3]&255,deadline);if((h[0]&255)!=4||(h[1]&255)!=8)continue;int kind=h[2]&15;if(kind==15)throw new IOException("Headset rejected pairing mode");if(kind==3||kind==6||kind==7)return;}}
    catch(ReadTimeout unacknowledged){/* Pairing mode often starts without an acknowledgement. */}
-   catch(IOException e){if(!String.valueOf(e.getMessage()).startsWith("Incomplete")&&!String.valueOf(e.getMessage()).startsWith("Headset closed"))throw e;}
+   catch(IOException e){if(!String.valueOf(e.getMessage()).startsWith("Headset closed"))throw e;}
   }
   public void close(){if(expiry!=null)expiry.cancel(false);timer.shutdownNow();try{if(socket!=null)socket.close();}catch(Exception ignored){}}
  }
