@@ -18,7 +18,7 @@ public class ConnectionsActivity extends Activity {
   if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){requestPermissions(Build.VERSION.SDK_INT>=33?new String[]{Manifest.permission.BLUETOOTH_CONNECT,Manifest.permission.POST_NOTIFICATIONS}:new String[]{Manifest.permission.BLUETOOTH_CONNECT},1);}else startRelay();
  }
  void startRelay(){try{startForegroundService(new Intent(this,RelayService.class));}catch(Exception e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();}}
- public void onRequestPermissionsResult(int code,String[] permissions,int[] grants){super.onRequestPermissionsResult(code,permissions,grants);if(code==1&&grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED){startRelay();web.evaluateJavascript("refresh()",null);}}
+ public void onRequestPermissionsResult(int code,String[] permissions,int[] grants){super.onRequestPermissionsResult(code,permissions,grants);if(code!=1)return;if(grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED){startRelay();web.evaluateJavascript("refresh()",null);}else Toast.makeText(this,"Bluetooth access is needed to control the headphones. Allow it in the app settings.",Toast.LENGTH_LONG).show();}
  class Bridge{
   @JavascriptInterface public void request(String id,String path,String body){work.submit(()->{JSONObject result;try{result=Core.dispatch(ConnectionsActivity.this,path,body.isEmpty()?null:new JSONObject(body),false);}catch(Exception e){result=Core.error(e);}String script="window.finishRequest("+JSONObject.quote(id)+","+JSONObject.quote(result.toString())+")";runOnUiThread(()->web.evaluateJavascript(script,null));});}
   @JavascriptInterface public void settings(){runOnUiThread(()->setup());}
