@@ -86,6 +86,13 @@ int main(int argc,const char *argv[]){@autoreleasepool{
    NSDictionary *got=BoseReleaseCheck(rc[@"intents"][r[0]],@{@"devices":devices},[r[2] boolValue]);NSString *title=[NSString stringWithFormat:@"release_check %@ connected=%@ live=%@",r[0],[r[1] componentsJoinedByString:@","],r[2]];
    eq(got[@"decision"],r[3],title);eq(got[@"body"],BoseValue(@{@"b":r[4]},@"b"),[title stringByAppendingString:@" body"]);
   }}
+ // A read follows the work when the menu could be showing pre-change state.
+ eq(@(BoseRefreshWanted(@"stale-read",NO)),@YES,@"a read dropped as stale is retried");
+ eq(@(BoseRefreshWanted(@"change-failed",NO)),@YES,@"a failed change re-reads");
+ eq(@(BoseRefreshWanted(@"change-ok-without-state",NO)),@YES,@"a change without a returned state re-reads");
+ eq(@(BoseRefreshWanted(@"change-ok-with-state",NO)),@NO,@"a change with its verified state needs no read");
+ eq(@(BoseRefreshWanted(@"click",YES)),@YES,@"Refresh while a read or work runs is remembered");
+ eq(@(BoseRefreshWanted(@"click",NO)),@NO,@"Refresh with nothing running reads at once");
  printf("mac machines: %d checks, %d failed\n",checks,failures);
  return failures?1:0;
 }}

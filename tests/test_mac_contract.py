@@ -44,6 +44,10 @@ class MacContract(unittest.TestCase):
   flat=SOURCE.replace(' ','')
   self.assertEqual(flat.count('retry:YES]'),1);self.assertEqual(flat.count('retry:NO]'),2)  # Use on this Mac retries; noise and override rows have nothing to tap
   self.assertIn('retry?[textstringByAppendingString:BoseRetryHint]:text',flat)
+ def test_no_change_or_read_is_left_without_a_follow_up_read(self):
+  self.assertEqual(SOURCE.count('[self changeEnded:'),3)  # noise, Use on this Mac, connect/disconnect
+  self.assertIn('BoseRefreshWanted(@"stale-read",NO)',SOURCE);self.assertIn('BoseRefreshWanted(@"click"',SOURCE)
+  self.assertNotIn('if(!state&&',SOURCE)  # the old direct re-read skipped failures and ran around the scheduler
  def test_existing_device_items_kept(self):
   for token in ('deviceClicked:','@"/api/override"','Noise cancellation','Open full window'):self.assertIn(token,SOURCE)
  def test_brackets_balance(self):
@@ -54,7 +58,7 @@ class MacContract(unittest.TestCase):
   self.assertIn('#import "Machines.h"',SOURCE)
   self.assertTrue(HEADER,'mac/Machines.h is missing')
   self.assertNotIn('AppKit',HEADER);self.assertNotIn('Cocoa',HEADER);self.assertIn('#import <Foundation/Foundation.h>',HEADER)
-  for fn in ('BoseNoiser','BoseNoiseShown','BoseIntents','BoseIntentKey','BoseSchedule','BoseReleaseCheck'):
+  for fn in ('BoseNoiser','BoseNoiseShown','BoseIntents','BoseIntentKey','BoseSchedule','BoseReleaseCheck','BoseRefreshWanted'):
    self.assertIn(fn,HEADER)
    if fn!='BoseIntentKey':self.assertIn(fn,SOURCE)  # the key is used inside BoseIntents
  def test_menu_items_stay_enabled_while_changing(self):
@@ -67,7 +71,7 @@ class MacContract(unittest.TestCase):
    body=SOURCE[SOURCE.index('- (void)'+fn):];body=body[:body.index('\n}\n')]
    self.assertNotIn('if(self.changing)return',body.replace(' ',''),fn)
  def test_menu_follows_the_input_rule(self):
-  for token in ('Connects next','Disconnects next','Moves here next','Queued · cancel','Setting level','applies when','Noise change not sent: the headphones aren’t reachable now','- (void)pump','self.changes','BoseSchedule(','Refreshing…','Refreshing after the change…','refreshWanted'):
+  for token in ('Connects next','Disconnects next','Moves here next','Queued · cancel','Setting level','applies when','Noise change not sent: the headphones aren’t reachable now','- (void)pump','self.changes','BoseSchedule(','Refreshing…','Refreshing after the change…','refreshWanted','BoseRefreshWanted('):
    self.assertIn(token,SOURCE,token)
   self.assertEqual(SOURCE.count('@"/api/override"'),2)  # the intent runner and the noise writer: only pump starts either
   self.assertIn('menuMessageUntil',SOURCE)

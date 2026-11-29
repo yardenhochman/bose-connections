@@ -204,7 +204,7 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
  }];
  [self request:@"/api/overview" data:nil deadline:BoseReadDeadline completion:^(NSDictionary *json,NSString *error){
   settled=YES;self.refreshing=NO;
-  if(gen!=self.changes||[self workRunning]){[self rebuildMenu];return;}
+  if(gen!=self.changes||[self workRunning]){if(BoseRefreshWanted(@"stale-read",NO))self.refreshWanted=YES;[self rebuildMenu];[self pump];return;}
   if(error||!json){
    if(self.snapshot){NSMutableDictionary *old=[self.snapshot mutableCopy];old[@"cached"]=@YES;self.snapshot=old;}
    if(!self.snapshot)[self say:error error:YES];
@@ -254,8 +254,11 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
  [NSApp activateIgnoringOtherApps:YES];[self.popover showRelativeToRect:button.bounds ofView:button preferredEdge:NSRectEdgeMinY];
  [self.popWeb.window makeFirstResponder:self.popWeb];
 }
-- (void)refreshClicked:(id)sender {[self say:nil error:NO];[self rebuildMenu];[self refreshMenu];}
+// A click while a read is out is remembered: that read may predate the change that prompted the click.
+- (void)refreshClicked:(id)sender {[self say:nil error:NO];if(BoseRefreshWanted(@"click",self.refreshing||[self workRunning]))self.refreshWanted=YES;[self rebuildMenu];[self refreshMenu];}
 - (void)openDashboard:(id)sender {[self.popover performClose:nil];[self showWindow];}
+// A change ended: unless it brought its verified state, the menu may show the state from before it, so one read follows (pump sends it at idle).
+- (void)changeEnded:(BOOL)failed state:(NSDictionary *)state {if(BoseRefreshWanted(failed?@"change-failed":state?@"change-ok-with-state":@"change-ok-without-state",NO))self.refreshWanted=YES;}
 - (NSString *)failureText:(NSDictionary *)json error:(NSString *)error retry:(BOOL)retry {
  NSDictionary *texts=@{@"unreachable":BoseErrUnreachable,@"timeout":BoseErrTimeout,@"unverified":BoseErrUnverified,@"keep_one":BoseErrKeepOne,@"no_audio":BoseErrNoAudio,@"audio_not_moved":BoseErrAudioNotMoved,@"forgotten":BoseErrForgotten};
  NSString *key=json[@"error_key"];NSString *text=[key isKindOfClass:[NSString class]]?texts[key]:nil;
@@ -317,10 +320,10 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
   self.changes++;BOOL ok=!error&&[json[@"ok"] boolValue]&&[json[@"verified"] boolValue];
   if(!ok)[self say:[self failureText:json error:error retry:NO] error:YES];
   else if(!BoseValue(self.noiseM,@"queued"))[self say:@"Noise cancellation updated" error:NO];
+  [self changeEnded:!ok state:state];
   self.noiseM=BoseNoiser(self.noiseM,@{@"type":ok?@"ok":@"fail"});
   [self rebuildMenu];
   [self pump];
-  if(!state&&!error&&![self workRunning])[self refreshMenu];
  }];
 }
 - (void)switchHere:(NSString *)replace {
@@ -334,9 +337,9 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
   if([json[@"ok"] boolValue]&&[json[@"verified"] boolValue])[self say:BoseOk error:NO];
   else if([json[@"busy"] boolValue]){[self say:BoseBusy error:YES];self.busySlots=[json[@"slots"] isKindOfClass:[NSArray class]]?json[@"slots"]:nil;}
   else [self say:[self failureText:json error:error retry:YES] error:YES];
+  if(![json[@"busy"] boolValue])[self changeEnded:!([json[@"ok"] boolValue]&&[json[@"verified"] boolValue]) state:state];
   [self rebuildMenu];
   [self pump];
-  if(!state&&![json[@"busy"] boolValue]&&![self workRunning])[self refreshMenu];
  }];
 }
 - (void)useHereClicked:(NSMenuItem *)sender {[self act:@{@"action":@"here"}];}
@@ -352,10 +355,11 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
   self.changing=NO;self.changes++;self.pending=nil;
   NSDictionary *state=[json[@"state"] isKindOfClass:[NSDictionary class]]?json[@"state"]:nil;
   if(state)self.snapshot=state;
-  if(error||![json[@"ok"] boolValue]||![json[@"verified"] boolValue])[self say:[self failureText:json error:error retry:NO] error:YES];
+  BOOL failed=error||![json[@"ok"] boolValue]||![json[@"verified"] boolValue];
+  if(failed)[self say:[self failureText:json error:error retry:NO] error:YES];
+  [self changeEnded:failed state:state];
   [self rebuildMenu];
   [self pump];
-  if(!state&&!error&&![self workRunning])[self refreshMenu];
  }];
 }
 - (void)centralManagerDidUpdateState:(CBCentralManager *)central {}
