@@ -35,8 +35,11 @@ class MacContract(unittest.TestCase):
  def test_no_raw_errors_or_short_timeout(self):
   self.assertNotIn('Change failed',SOURCE);self.assertNotIn('Change not verified',SOURCE)
   self.assertNotIn('?120:40',SOURCE)
-  self.assertIn('?160:40',SOURCE)  # above the contract's 150 s deadline, so the controller's own timeout reply arrives first
-  self.assertGreater(160,CONTRACT['rules']['deadline_seconds'])
+  self.assertNotIn('?160:40',SOURCE)  # one deadline for every POST let a hung noise write hold the scheduler for 160 s
+  flat=SOURCE.replace(' ','')
+  self.assertIn('BoseChangeDeadline=160,BoseNoiseDeadline=20,BoseReadDeadline=30',flat)  # docs/state-machines.md 6b
+  self.assertGreater(160,CONTRACT['rules']['deadline_seconds'])  # above the contract's, so the controller's own timeout reply arrives first
+  self.assertEqual(flat.count('deadline:BoseChangeDeadline'),2);self.assertEqual(flat.count('deadline:BoseNoiseDeadline'),1);self.assertEqual(flat.count('deadline:BoseReadDeadline'),2)
  def test_existing_device_items_kept(self):
   for token in ('deviceClicked:','@"/api/override"','Noise cancellation','Open full window'):self.assertIn(token,SOURCE)
  def test_brackets_balance(self):
