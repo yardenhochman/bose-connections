@@ -242,7 +242,13 @@ class Controller:
             state['cached']=True
             return state
         except (AttributeError,OSError,ValueError):
-            return dict(controllers=[],devices=[],roles=self.config['roles'],reachable=False,battery=None,capacity=2,here=self.config['id'],cached=True)
+            return dict(self.view([],[],self.config['roles'],False),cached=True)
+    def view(self,controllers,devices,roles,reachable,read=None):
+        """The overview shape every front end reads (GET /api/overview and /api/cached, a change reply's `state`, the hub's
+        input). `read` is the freshest controller's read, for battery, noise and observed."""
+        read=read or {}
+        return dict(controllers=controllers,devices=devices,roles=roles,reachable=reachable,battery=read.get('battery'),capacity=2,
+                    here=self.config['id'],known_roles=self.config['roles'],observed=read.get('observed'),cached=False,noise=read.get('noise'))
     def store_snapshot(self,state):
         if self.config_path:
             with self.snapshot_lock:save_config(state,self.snapshot_path())
@@ -341,16 +347,17 @@ class Controller:
         freshest=max(valid,key=lambda s:s.get('observed',0),default=None)
         # A controller that knows it has no link to the headset holds no slot, even if the headset's list still shows it.
         unlinked={self.config['roles'].get(s['controller']) for s in states if s.get('link') is False}-{None}
-        devices=[dict(d,connected=False,current=False) if d.get('address') in unlinked else d for d in (freshest or {}).get('devices',[])]
+        def unlink(devices):return [dict(d,connected=False,current=False) if d.get('address') in unlinked else d for d in devices]
+        devices=unlink((freshest or {}).get('devices',[]))
         roles=dict(self.config['roles'])
         for state in valid:
             for d in state.get('devices',[]):
                 if d.get('current'):roles[state['controller']]=d['address']
-        result=dict(controllers=states,devices=devices,roles=roles,reachable=bool(valid),battery=(freshest or {}).get('battery'),capacity=2,here=self.config['id'],known_roles=self.config['roles'],observed=(freshest or {}).get('observed'),cached=False,noise=(freshest or {}).get('noise'))
+        result=self.view(states,devices,roles,bool(valid),freshest)
         if valid:self.store_snapshot(result);self.last_overview=(time.monotonic(),result)
         elif not wait_all:
             previous=self.cached_overview()
-            devices=[dict(d,connected=False,current=False) if d.get('address') in unlinked else d for d in previous['devices']]
+            devices=unlink(previous['devices'])
             result.update(devices=devices,observed=previous.get('observed'),cached=bool(devices),noise=previous.get('noise'),checked=time.time())
         self.observe(result)
         return result
@@ -400,7 +407,7 @@ class Controller:
         roles=dict(base.get('roles') or self.config['roles'])
         for d in read['devices']:
             if d.get('current'):roles[source]=d['address']
-        result=dict(controllers=controllers,devices=read['devices'],roles=roles,reachable=True,battery=read.get('battery'),capacity=2,here=self.config['id'],known_roles=self.config['roles'],observed=observed,cached=False,noise=read.get('noise'))
+        result=self.view(controllers,read['devices'],roles,True,dict(read,observed=observed))
         self.store_snapshot(result);self.observe(result)
         # Keep the old timestamp: peer entries merged in here are no fresher than the overview they came from.
         self.last_overview=(last[0] if last else float('-inf'),result)
@@ -888,6 +895,20 @@ class Controller:
             self.hub.set_audio(sink,True)
             ensure_flowing(audio,sink,end)
         return dict(ok=True,verified=True,message=MESSAGES['ok'],state=state)
+    def diagnostics(self):
+        """GET /api/diagnostics (macOS): Bluetooth permission, pairing and the headset's RFCOMM services, for setup help."""
+        import objc
+        from Foundation import NSBundle,NSRunLoop,NSDate,NSDefaultRunLoopMode
+        from IOBluetooth import IOBluetoothDevice
+        NSBundle.bundleWithPath_('/System/Library/Frameworks/CoreBluetooth.framework').load()
+        dev=IOBluetoothDevice.deviceWithAddressString_(self.config['headset'])
+        dev.performSDPQuery_(None);end=time.monotonic()+1.5
+        while time.monotonic()<end:NSRunLoop.currentRunLoop().runMode_beforeDate_(NSDefaultRunLoopMode,NSDate.dateWithTimeIntervalSinceNow_(.05))
+        services=[]
+        for service in dev.services() or []:
+            try:services.append({'name':str(service.getServiceName()),'channel':str(service.getRFCOMMChannelID_(None))})
+            except Exception as e:services.append({'error':str(e)})
+        return dict(authorization=objc.lookUpClass('CBManager').authorization(),paired=bool(dev.isPaired()),connected=bool(dev.isConnected()),services=services)
     def start_background(self):
         """Service only (main): headset read cadence, and on a Linux PC the BlueZ and PipeWire watchers."""
         self.reads=ReadScheduler(self.hub,lambda:self.overview(wait_all=False)).start()
@@ -921,19 +942,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path=urlsplit(self.path).path
         if not self.allowed():return self.send(403,{'error':'Access denied'})
-        if path=='/api/diagnostics' and sys.platform=='darwin':
-            import objc
-            from Foundation import NSBundle,NSRunLoop,NSDate,NSDefaultRunLoopMode
-            from IOBluetooth import IOBluetoothDevice
-            NSBundle.bundleWithPath_('/System/Library/Frameworks/CoreBluetooth.framework').load()
-            dev=IOBluetoothDevice.deviceWithAddressString_(self.server.controller.config['headset'])
-            dev.performSDPQuery_(None);end=time.monotonic()+1.5
-            while time.monotonic()<end:NSRunLoop.currentRunLoop().runMode_beforeDate_(NSDefaultRunLoopMode,NSDate.dateWithTimeIntervalSinceNow_(.05))
-            services=[]
-            for service in dev.services() or []:
-                try:services.append({'name':str(service.getServiceName()),'channel':str(service.getRFCOMMChannelID_(None))})
-                except Exception as e:services.append({'error':str(e)})
-            return self.send(200,dict(authorization=objc.lookUpClass('CBManager').authorization(),paired=bool(dev.isPaired()),connected=bool(dev.isConnected()),services=services))
+        if path=='/api/diagnostics' and sys.platform=='darwin':return self.send(200,self.server.controller.diagnostics())
         if path=='/api/status':return self.send(200,self.server.controller.local_status())
         if path=='/api/cached' and not self.server.mesh:return self.send(200,self.server.controller.cached_overview())
         if path=='/api/overview':return self.send(200,self.server.controller.overview())
