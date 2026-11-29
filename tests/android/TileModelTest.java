@@ -142,6 +142,13 @@ public class TileModelTest {
    check("refresh during a change: wanted, not sent",m.refreshWanted&&f.reads.isEmpty(),f.sent.toString());
    answer(f);
    check("one read once the change ends",f.reads.size()==1&&!m.refreshWanted,f.sent.toString());}
+  // A deferred read is not lost when a change fails during a read in flight.
+  {Fake f=new Fake();cur[0]=overview(Arrays.asList(PC,PH),7,true);TileModel m=live(f,Arrays.asList(PC,PH));
+   m.refresh();m.disconnect(m.device(PH));
+   f.writes.poll().reply.done(o("ok",false,"error_key","keep_one","error","x"),null);
+   check("a failed change during a read wants one more read",m.refreshWanted&&f.reads.size()==1,f.sent.toString());
+   f.reads.poll().reply.done(overview(Arrays.asList(PC,PH),7,true),null);
+   check("the read that ends then sends the deferred read",f.reads.size()==1&&!m.refreshWanted&&m.reading,f.sent.toString());}
   // A held value whose change ends with the headset out of reach is dropped, and says so.
   {Fake f=new Fake();cur[0]=overview(Arrays.asList(PC,PH),7,true);TileModel m=live(f,Arrays.asList(PC,PH));
    m.disconnect(m.device(PH));m.setNoise(2,true);

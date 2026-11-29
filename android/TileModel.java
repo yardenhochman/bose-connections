@@ -156,7 +156,7 @@ final class TileModel {
    reading=false;lastRead=host.now();
    if(json!=null&&gen==changes&&!workRunning())snapshot=json;
    if(error!=null&&(notice.isEmpty()||!deferred))say(error,true);
-   host.changed();
+   host.changed();drain(); // a read wanted while this one ran starts now
   });
  }
 
