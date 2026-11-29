@@ -72,6 +72,29 @@ final class Machines {
   return "idle";
  }
 
+ /** 6b release check, as BoseReleaseCheck (mac/Machines.h): a released intent against the verified devices ([{address,
+  connected}]) and live. Returns {decision, body}: run (send body) | already-connected | already-disconnected | busy (both
+  slots full, no replace kept: ask which, never guess) | unreachable. here and switch are decided by the controller. */
+ static JSONObject releaseCheck(JSONObject intent,JSONArray devices,boolean live){
+  String action=str(intent,"action"),address=str(intent,"address"),replace=str(intent,"replace");
+  if(!action.equals("connect")&&!action.equals("disconnect"))return o("decision","run","body",intent);
+  JSONObject device=null,replaced=null;int connected=0;
+  for(int i=0;devices!=null&&i<devices.length();i++){JSONObject d=devices.optJSONObject(i);if(d==null)continue;
+   if(address.equals(d.optString("address")))device=d;if(!replace.isEmpty()&&replace.equals(d.optString("address")))replaced=d;if(d.optBoolean("connected"))connected++;}
+  if(device==null||!live)return o("decision","unreachable","body",null);
+  if(action.equals("disconnect"))return device.optBoolean("connected")?o("decision","run","body",o("action","disconnect","address",address)):o("decision","already-disconnected","body",null);
+  if(device.optBoolean("connected"))return o("decision","already-connected","body",null);
+  boolean keep=replaced!=null&&replaced.optBoolean("connected");
+  if(connected>=2&&!keep)return o("decision","busy","body",null);
+  return o("decision","run","body",keep?o("action","connect","address",address,"replace",replace):o("action","connect","address",address));
+ }
+ /** What the status line says for a release decision (tables.release_check.texts). verb: Connect or Disconnect. */
+ static String releaseText(String decision,String name,String verb){
+  if(decision.equals("already-connected"))return name+" is already connected";
+  if(decision.equals("already-disconnected"))return name+" is already disconnected";
+  return verb+" not sent: the headphones aren’t reachable now";
+ }
+
  /** The intended result drawn over the verified slots: the change in flight (pend "flight") and the queued intent (pend
   "queued"). slots: [{address|null, st}] with st connected | free. Pure: the verified list is never changed. */
  static List<JSONObject> overlaySlots(List<JSONObject> slots,JSONObject flight,JSONObject queued){

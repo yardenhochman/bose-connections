@@ -177,18 +177,11 @@ final class TileModel {
  /** A released intent is checked against the verified state first: the slots may have changed while it waited. */
  void runIntent(JSONObject i,boolean fromQueue){
   String action=i.optString("action");
-  if(action.equals("here")){switchNow(Machines.str(i,"replace"),Machines.str(i,"label"));return;}
-  JSONObject d=device(i.optString("address"));
-  if(d==null||!live()){if(fromQueue)say((action.equals("connect")?"Connect":"Disconnect")+" not sent: the headphones aren’t reachable now",true);host.changed();return;}
-  if(action.equals("disconnect")){
-   if(!d.optBoolean("connected")){say(name(d)+" is already disconnected",false);host.changed();return;}
-   mutate(ev("action","disconnect","address",d.optString("address")));return;
-  }
-  if(d.optBoolean("connected")){say(name(d)+" is already connected",false);host.changed();return;}
-  String rep=Machines.str(i,"replace");JSONObject r=rep.isEmpty()?null:device(rep);
-  boolean keep=r!=null&&r.optBoolean("connected");
-  if(connectedCount()>=2&&!keep){uiSend(ev("type","pick","address",d.optString("address")));host.changed();return;} // ask, never guess
-  mutate(keep?ev("action","connect","address",d.optString("address"),"replace",rep):ev("action","connect","address",d.optString("address")));
+  JSONObject r=Machines.releaseCheck(i,devices(),live()),body=r.optJSONObject("body");String decision=r.optString("decision");
+  if(decision.equals("run")){if(action.equals("here"))switchNow(Machines.str(i,"replace"),Machines.str(i,"label"));else mutate(body);return;}
+  if(decision.equals("busy"))uiSend(ev("type","pick","address",i.optString("address"))); // ask, never guess
+  else if(!decision.equals("unreachable")||fromQueue)say(Machines.releaseText(decision,name(device(i.optString("address"))),action.equals("connect")?"Connect":"Disconnect"),decision.equals("unreachable"));
+  host.changed();
  }
  void mutate(JSONObject body){
   changes++;say("",false);

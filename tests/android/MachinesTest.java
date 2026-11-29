@@ -42,6 +42,15 @@ public class MachinesTest {
   JSONArray rows=tables.getJSONObject("schedule").getJSONArray("rows");
   for(int i=0;i<rows.length();i++){JSONArray r=rows.getJSONArray(i);
    String got=Machines.schedule(r.optBoolean(0),o("kind",r.getString(1)),o("kind",r.getString(2)),r.optBoolean(3));check("schedule "+r,got.equals(r.getString(4)),got);}
+  // Release check: every row of tables.release_check, and its texts.
+  JSONObject rc=tables.getJSONObject("release_check"),intents=rc.getJSONObject("intents"),texts=rc.getJSONObject("texts");JSONArray saved=rc.getJSONArray("devices"),rcRows=rc.getJSONArray("rows");
+  for(int i=0;i<rcRows.length();i++){JSONArray r=rcRows.getJSONArray(i),on=r.getJSONArray(1);JSONArray ds=new JSONArray();
+   for(int k=0;k<saved.length();k++){boolean c=false;for(int j=0;j<on.length();j++)if(on.getString(j).equals(saved.getString(k)))c=true;ds.put(o("address",saved.getString(k),"connected",c));}
+   JSONObject got=Machines.releaseCheck(intents.getJSONObject(r.getString(0)),ds,r.optBoolean(2));Object want=r.opt(4);
+   check("release_check "+r.getString(0)+" "+on+" live="+r.optBoolean(2),got.getString("decision").equals(r.getString(3))&&canon(Machines.val(got,"body")).equals(canon(want==JSONObject.NULL?null:want)),canon(got)+" != "+r);}
+  check("release text connected",Machines.releaseText("already-connected","X","Connect").equals(texts.getString("already-connected").replace("{name}","X")),"");
+  check("release text disconnected",Machines.releaseText("already-disconnected","X","Disconnect").equals(texts.getString("already-disconnected").replace("{name}","X")),"");
+  check("release text unreachable",Machines.releaseText("unreachable","X","Disconnect").equals(texts.getString("unreachable").replace("{verb}","Disconnect")),"");
   // Sequences beyond the tables (tests/web_machines.cjs).
   JSONObject v3=o("level",3,"enabled",true),v5=o("level",5,"enabled",true);
   JSONObject m=Machines.noiser(Machines.noiser(Machines.noiser(Machines.IDLE,o("type","input","value",v3)),o("type","send")),o("type","input","value",v5));
