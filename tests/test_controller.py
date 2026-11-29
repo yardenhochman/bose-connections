@@ -561,6 +561,10 @@ class SwitchTests(unittest.TestCase):
  def test_messages_sources_and_labels_match_contract(self):
   self.assertEqual(controller.MESSAGES,CONTRACT['messages']);self.assertEqual(list(controller.SOURCES),CONTRACT['sources'])
   self.assertEqual(controller.LABELS,CONTRACT['labels']);self.assertEqual(controller.SWITCH_DEADLINE,CONTRACT['rules']['deadline_seconds'])
+  rules=CONTRACT['rules']
+  for name,key in (('RESEND_MIN','resend_min_seconds'),('PRELUDE_TTL','prelude_ttl_seconds'),('EXCLUDE_GRACE','exclude_grace_seconds'),('POLL_INTERVAL','poll_seconds'),
+                   ('DISCONNECT_WAIT','disconnect_wait_seconds'),('CONNECT_WAIT','connect_wait_seconds'),('RFCOMM_CHANNEL','rfcomm_channel')):
+   self.assertEqual(getattr(controller,name),rules[key],name)
  def test_outstanding_peer_reply_is_never_resent(self):
   pc,phone,h=self.rig([PHONE],[],peer_reply={'reachable':False,'transport':True,'controller':'phone','error':'Controller unavailable: TimeoutError'})
   result,line,_=self.run_switch(pc,{'source':'omarchy'});pc.status_pool.shutdown(wait=True)

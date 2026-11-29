@@ -49,6 +49,14 @@
     "verified": "Success only after a fresh headset read shows 'here' connected; on Linux PC also the Bose A2DP sink is the default sink",
     "forgotten": "Linux PC only: the link comes up but the headset refuses this PC's stored key (BlueZ logs AVDTP 'Permission denied (13)' and the control channel is refused). With a peer that reaches the headset, ask it for pairing mode (action pairing) and finish the switch in the same tap, reconnecting what pairing mode dropped. Otherwise reply forgotten at once; the PC then scans for up to 120 s and, only once the headset shows up in pairing mode, drops its stale key, pairs, trusts and runs the switch itself (one bose.switch line with source=repair).",
     "deadline_seconds": 150,
+    "timing_about": "Controller timing both switch implementations use (controller.py, android/Core.java and Switcher.java); seconds.",
+    "resend_min_seconds": 30,
+    "prelude_ttl_seconds": 5,
+    "exclude_grace_seconds": 5,
+    "poll_seconds": 0.15,
+    "disconnect_wait_seconds": 4,
+    "connect_wait_seconds": 10,
+    "rfcomm_channel": 8,
     "log": "One line per switch request on the executing controller: 'bose.switch source={source} id={id} target={target_label} replace={label_or_-} outcome={ok|busy|error:<key>} via={local|peer:<id>} total={seconds:.2f}s'. Device role labels only, never addresses or names."
   },
   "scenarios": [
