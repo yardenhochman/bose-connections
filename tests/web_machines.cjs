@@ -5,8 +5,8 @@ const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('ass
 const src=fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8');
 const block=src.slice(src.indexOf('// ---- machines:begin'),src.indexOf('// ---- machines:end'));
 assert(block.length>100,'machines block not found in web/app.js');
-const M={};vm.runInNewContext(block+';Object.assign(M,{IDLE,interact,tapper,foldAccepted,linker,noiser,noiseShown,intents,intentKey,schedule,overlaySlots});',{M});
-const {IDLE,interact,tapper,foldAccepted,linker,noiser,noiseShown,intents,intentKey,schedule,overlaySlots}=M;
+const M={};vm.runInNewContext(block+';Object.assign(M,{IDLE,interact,tapper,foldAccepted,linker,noiser,noiseShown,intents,intentKey,schedule,overlaySlots,rolesSaver,releaseCheck,releaseText,settleSlots});',{M});
+const {IDLE,interact,tapper,foldAccepted,linker,noiser,noiseShown,intents,intentKey,schedule,overlaySlots,rolesSaver,releaseCheck,releaseText,settleSlots}=M;
 const tables=JSON.parse(fs.readFileSync(path.join(__dirname,'machine-tables.json'),'utf8'));
 // A shared table names values by key (tests/machine-tables.json); resolve them into objects.
 function resolve(t,o){if(typeof o==='string'&&t.values&&o in t.values)return t.values[o];if(Array.isArray(o))return o.map(x=>resolve(t,x));if(o&&typeof o==='object'){const r={};for(const [k,v] of Object.entries(o))r[k]=resolve(t,v);return r;}return o;}
@@ -113,4 +113,28 @@ eq(ov(one,null,{action:'switch',target:'mac'}),ov(one,null,null),'a queued switc
 {const stale=[{address:A2,st:'connected'},{address:B2,st:'connected'}],fresh=[{address:A2,st:'connected'},{address:null,st:'free'}];const qd={action:'disconnect',address:A2};
  eq(ov(stale,null,qd)[0],[A2,'disconnecting','queued',null],'queued disconnect drawn');eq(ov(fresh,null,qd)[0],[A2,'disconnecting','queued',null],'a newer or older read underneath keeps it drawn');}
 const verified=[{address:A2,st:'connected'}];overlaySlots(verified,{action:'disconnect',address:A2},null);eq(verified,[{address:A2,st:'connected'}],'overlay never writes the verified slots');
+
+// Release check: every row of the shared table (also run against BoseModel, Machines.java and Machines.h), then its words.
+{const rc=tables.release_check,devs=(connected)=>rc.devices.map(a=>({address:a,name:a,connected:connected.includes(a)}));
+ for(const [key,connected,live,decision,body] of rc.rows){const r=releaseCheck(rc.intents[key],devs(connected),live);
+  eq(r,{decision,body},`release_check ${key} connected=${connected} live=${live}`);
+  if(decision.startsWith('already')||decision==='unreachable'){const i=rc.intents[key],verb=i.action==='connect'?'Connect':'Disconnect';
+   eq(releaseText(decision,'X',i.action),rc.texts[decision].replace('{name}','X').replace('{verb}',verb),`release_check text ${decision}`);}}
+ for(const t of Object.values(rc.texts))assert(!/\.$/.test(t),'status texts carry no trailing period: '+t);}
+
+// 7. Roles save: idle -> wanted -> sending -> idle; a second press changes nothing; closing drops a wanted save.
+{const r1={pc:'AA'},r2={pc:'BB'},W={kind:'wanted',roles:r1},G={kind:'sending',roles:r1};
+ const RT={idle:{save:W,send:IDLE,done:IDLE,fail:IDLE,drop:IDLE},wanted:{save:W,send:G,done:W,fail:W,drop:IDLE},sending:{save:G,send:G,done:IDLE,fail:IDLE,drop:G}};
+ const RS={idle:IDLE,wanted:W,sending:G};
+ for(const [from,row] of Object.entries(RT))for(const [ev,to] of Object.entries(row))eq(rolesSaver(RS[from],{type:ev,roles:r1}),to,`rolesSaver ${from} --${ev}->`);
+ eq(rolesSaver(W,{type:'save',roles:r2}),W,'a second Save press keeps the first save, sends nothing extra');}
+
+// Cups: a pure function; a device keeps its cup, a new one takes the first free cup, an input is never written.
+{const dev=(a,c)=>({address:a,connected:c}),order=['AA','BB'];
+ eq(settleSlots(order,[dev('AA',true),dev('BB',true)]),['AA','BB'],'both stay');
+ eq(settleSlots(order,[dev('AA',false),dev('BB',true),dev('CC',true)]),['CC','BB'],'a new device takes the freed cup, BB keeps its own');
+ eq(settleSlots([null,'BB'],[dev('AA',true),dev('BB',true)]),['AA','BB'],'a device fills the open cup');
+ eq(settleSlots(['AA','BB'],[]),[null,null],'nothing connected');
+ eq(settleSlots(order,undefined),[null,null],'no device list');
+ eq(order,['AA','BB'],'the input order is not changed');}
 console.log(`web machines: ${n} transitions checked`);

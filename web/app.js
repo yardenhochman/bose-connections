@@ -101,6 +101,43 @@ function overlaySlots(slots,flight,queued){
  }
  return out;
 }
+// 7. Roles save (Save devices in the settings dialog): idle | wanted{roles} (pressed while other work runs: sent when it
+// ends) | sending{roles} (POST /api/roles in flight). A second press changes nothing; closing the dialog drops a wanted save.
+function rolesSaver(s,e){
+ switch(e.type){
+  case 'save':return s.kind==='idle'?{kind:'wanted',roles:e.roles}:s;
+  case 'send':return s.kind==='wanted'?{kind:'sending',roles:s.roles}:s;
+  case 'done':case 'fail':return s.kind==='sending'?IDLE:s;
+  case 'drop':return s.kind==='wanted'?IDLE:s;
+ }
+ return s;
+}
+// The release check (docs/state-machines.md 6b): a released intent against the verified devices [{address,connected}].
+// Returns {decision: run | already-connected | already-disconnected | busy | unreachable, body}; body is the request to send
+// (only for run). A switch or Use here always runs: the controller reads the headset itself first.
+function releaseCheck(i,devices,live){
+ if(i.action==='switch')return {decision:'run',body:{action:'switch',target:i.target,...(i.replace?{replace:i.replace}:{})}};
+ if(i.action==='here')return {decision:'run',body:{action:'here',...(i.replace?{replace:i.replace}:{})}};
+ const d=devices.find(x=>x.address===i.address);
+ if(!d||!live)return {decision:'unreachable',body:null};
+ if(i.action==='disconnect')return d.connected?{decision:'run',body:{action:'disconnect',address:i.address}}:{decision:'already-disconnected',body:null};
+ if(d.connected)return {decision:'already-connected',body:null};
+ const replace=i.replace&&devices.find(x=>x.address===i.replace)?.connected?i.replace:null;
+ if(devices.filter(x=>x.connected).length>=2&&!replace)return {decision:'busy',body:null};
+ return {decision:'run',body:{action:'connect',address:i.address,...(replace?{replace}:{})}};
+}
+// Status line for a release decision (tests/machine-tables.json release_check.texts); no trailing period.
+function releaseText(decision,name,action){
+ return decision==='already-connected'?`${name} is already connected`:decision==='already-disconnected'?`${name} is already disconnected`
+  :`${action==='connect'?'Connect':'Disconnect'} not sent: the headphones aren’t reachable now`;
+}
+// Each connected device keeps the cup (slot index) it already occupied: a pure function of the order and the devices.
+function settleSlots(order,devices){
+ const connected=(devices||[]).filter(d=>d.connected).map(d=>d.address);
+ const next=order.map(a=>connected.includes(a)?a:null);
+ for(const a of connected)if(!next.includes(a)){const i=next.indexOf(null);if(i>=0)next[i]=a;}
+ return next;
+}
 // ---- machines:end ----
 const $=id=>document.getElementById(id);
 const labels={pc:'PC',phone:'Phone',mac:'Mac'};
@@ -125,21 +162,27 @@ const anc={m:IDLE,lastStart:-1e9,timer:0,dragging:false}; // m: the noise writer
 let iq=IDLE;             // the intent queue (intents): written only by queueSend
 function queueSend(e){iq=intents(iq,e);}
 function queued(){return iq.kind==='queued'?iq.intent:null;}
+let rs=IDLE;             // the roles save (rolesSaver): written only by rolesSend
+function rolesSend(e){rs=rolesSaver(rs,e);renderSave();}
 
 
 // ---- Transport: Android bridge or fetch ----
-// Every request has a deadline, so a hung one can never hold the queue: a connection change may wait out a switch on the
-// controller (150 s), a noise write or a read answers in seconds.
+// One request function. Every request has a deadline, so a hung one can never hold the queue (docs/state-machines.md 6b
+// "Deadlines"). A rejection says why: e.timedOut (no answer in time), e.reply (the controller answered with an error body).
 const TIMED_OUT='Controller timed out. Refresh before trying again.';
-function deadlineFor(path,data){return path==='/api/override'&&data?.action!=='noise'?160000:path==='/api/override'?20000:30000;}
+const DEADLINE={change:160000,noise:20000,read:30000,accept:15000,pollGrace:10000}; // a change may wait out a 150 s switch
+function deadlineFor(path,body){return path==='/api/override'?(body?.action==='noise'?DEADLINE.noise:DEADLINE.change):DEADLINE.read;}
 let seq=0;const bridgeCalls=new Map();
 window.finishRequest=(id,json)=>{const p=bridgeCalls.get(id);if(p){bridgeCalls.delete(id);p.resolve(JSON.parse(json));}};
-function api(path,data,ms=deadlineFor(path,data)){
- if(window.Android){return new Promise((resolve,reject)=>{const id=String(++seq);const timer=setTimeout(()=>{bridgeCalls.delete(id);reject(new Error(TIMED_OUT));},ms);bridgeCalls.set(id,{resolve:r=>{clearTimeout(timer);if(r.error)reject(new Error(r.error));else resolve(r);}});Android.request(id,path,data?JSON.stringify(data):'');});}
- const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),ms);
- return fetch(path,{method:data?'POST':'GET',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined,signal:abort.signal})
-  .then(async r=>{const d=await r.json();if(!r.ok||d.error)throw new Error(d.error||'Request failed');return d;})
-  .catch(e=>{throw e.name==='AbortError'?new Error(TIMED_OUT):e;}).finally(()=>clearTimeout(timer));
+function failure(message,extra){return Object.assign(new Error(message),extra);}
+function request(path,{body,timeout=deadlineFor(path,body)}={}){
+ if(window.Android){return new Promise((resolve,reject)=>{const id=String(++seq);const timer=setTimeout(()=>{bridgeCalls.delete(id);reject(failure(TIMED_OUT,{timedOut:true}));},timeout);
+  bridgeCalls.set(id,{resolve:r=>{clearTimeout(timer);if(r.error)reject(failure(r.error,{reply:r}));else resolve(r);}});const json=body?JSON.stringify(body):'';
+  if(path==='/api/switch'&&body&&typeof Android.switchHere==='function')Android.switchHere(id,json);else Android.request(id,path,json);});}
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),timeout);
+ return fetch(path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},cache:body?undefined:'no-store',body:body?JSON.stringify(body):undefined,signal:abort.signal})
+  .then(async r=>{const d=await r.json().catch(()=>null);if(!r.ok||!d||d.error)throw failure(d?.error||'Request failed',{status:r.status,reply:d});return d;})
+  .catch(e=>{throw e.name==='AbortError'?failure(TIMED_OUT,{timedOut:true}):e;}).finally(()=>clearTimeout(timer));
 }
 
 // ---- Small helpers ----
@@ -150,6 +193,7 @@ function live(){return !!(state&&state.reachable&&!state.cached);}
 // A live check just ran and no controller could read the headset: the slots shown are only last known.
 function unreachable(){return !!(state&&state.cached&&state.checked);}
 function roles(){return (state&&state.roles)||{};}
+function roleWord(role){return role==='phone'?'phone':labels[role];}
 function roleOf(address){const r=roles();return roleIds.find(k=>r[k]===address);}
 function deviceIcon(d){const role=roleOf(d.address);if(role==='pc')return 'desktop';if(role==='phone')return 'phone';if(role==='mac')return 'laptop';const n=(d.name||'').toLowerCase();if(/\btv\b|television/.test(n))return 'tv';if(/phone|pixel|galaxy|iphone/.test(n))return 'phone';if(/mac|book|laptop/.test(n))return 'laptop';if(/\bpc\b|desktop/.test(n))return 'desktop';return 'device';}
 function deviceByAddress(a){return state?.devices?.find(d=>d.address===a);}
@@ -159,14 +203,8 @@ function stamp(epoch){const d=new Date(epoch*1000);return d.toDateString()===new
 function clock(epoch){return new Date(epoch*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});}
 function ago(){const t=state?.observed?state.observed*1000:receivedAt;const s=Math.max(0,(Date.now()-t)/1000);if(s<60)return 'just now';const m=Math.round(s/60);return m<60?`${m} min ago`:`at ${clock(t/1000)}`;}
 
-// ---- Slots: keep each connected device in the cup it already occupied ----
-function settledSlots(){
- const connected=(state?.devices||[]).filter(d=>d.connected).map(d=>d.address);
- const next=slotOrder.map(a=>connected.includes(a)?a:null);
- for(const a of connected)if(!next.includes(a)){const i=next.indexOf(null);if(i>=0)next[i]=a;}
- slotOrder=next;return next.slice();
-}
-function slotView(){return overlaySlots(settledSlots().map(a=>({address:a,st:a?'connected':'free'})),mut(),queued());}
+// ---- Slots: each connected device keeps the cup it occupied (slotOrder is settled when a state is adopted, never in render) ----
+function slotView(){return overlaySlots(slotOrder.map(a=>({address:a,st:a?'connected':'free'})),mut(),queued());}
 // Words for a slot drawn as an intended result: in flight (sent, waiting for the headset) or queued (not sent yet).
 function pendWords(s){
  if(s.pend==='queued')return s.st==='disconnecting'?'Disconnects next':s.here?'Moves here next':'Connects next';
@@ -232,7 +270,7 @@ function renderCups(reachable){
   const dev=node('div','dev');dev.append(icon(deviceIcon(d)));cup.append(dev,node('div','name',d.name));
   const role=roleOf(d.address);
   if(s.replacing)cup.append(node('div','tag',`Replacing ${nameOf(s.replacing)}`));
-  else if(role&&role===state.here){const tag=node('div','tag here');tag.append(node('i'),document.createTextNode('This '+(role==='phone'?'phone':labels[role])));cup.append(tag);}
+  else if(role&&role===state.here){const tag=node('div','tag here');tag.append(node('i'),document.createTextNode('This '+roleWord(role)));cup.append(tag);}
   else cup.append(node('div','tag',role?labels[role]:''));
   if(s.pend){
    led.className=s.pend==='queued'?'led queued':'led pending';label.textContent=pendWords(s);
@@ -268,7 +306,7 @@ function renderHere(){
  const mine=!!op?.here,waiting=queued()?.action==='here';
  b.classList.toggle('pressed',mine);b.classList.toggle('queued',waiting&&!mine);b.setAttribute('aria-busy',String(mine));
  b.textContent=mine?(op.replace?MSG.replacing.replace('{label}',op.label):MSG.pending):waiting?QUEUED_HERE:'Use here';
- b.setAttribute('aria-label',mine?b.textContent:waiting?'Cancel the queued Use here':'Use here: move the headphones to this '+(state.here==='phone'?'phone':labels[state.here]||'device'));
+ b.setAttribute('aria-label',mine?b.textContent:waiting?'Cancel the queued Use here':'Use here: move the headphones to this '+(roleWord(state.here)||'device'));
 }
 const QUEUED_HERE='Use here queued · tap to cancel';
 
@@ -358,6 +396,7 @@ function requestNoise(level,enabled){
 function changeRunning(){return !!mut()||(stateMode()&&opRunning());}
 // The one scheduler: called whenever work ends or input arrives (machines: schedule, intents, noiser).
 function pump(){
+ if(rs.kind==='sending')return; // the settings write is alone toward the controller; its end pumps again
  for(let n=0;n<4;n++){
   const d=schedule({change:changeRunning(),noise:anc.m,intent:iq,live:live()});
   if(d==='hold-noise'){anc.m=noiser(anc.m,{type:'hold'});clearTimeout(anc.timer);renderNoise();return;}
@@ -365,7 +404,7 @@ function pump(){
   if(d==='drop-noise'){anc.m=noiser(anc.m,{type:'drop'});message(NOISE_DROPPED,true);render();return;}
   if(d==='intent'){const i=queued();queueSend({type:'release'});runIntent(i);if(changeRunning()||anc.m.kind==='sending')return;continue;}
   if(d==='noise')pumpNoise();
-  else if(d==='idle'&&refreshWanted){refreshWanted=false;refresh(true);}
+  else if(d==='idle'){if(rs.kind==='wanted')saveRolesNow();else if(refreshWanted){refreshWanted=false;refresh(true);}}
   return;
  }
 }
@@ -375,17 +414,17 @@ function pumpNoise(){
  if(wait>0){clearTimeout(anc.timer);anc.timer=setTimeout(pump,wait);return;}
  const v=anc.m.queued;anc.m=noiser(anc.m,{type:'send'});anc.lastStart=performance.now();renderNoise();syncControls();
  let ok=false;
- api('/api/override',{action:'noise',level:v.level,enabled:v.enabled}).then(async r=>{
+ request('/api/override',{body:{action:'noise',level:v.level,enabled:v.enabled}}).then(async r=>{
   if(r.state)adoptNoise(r.state);
   if(!r.ok||!r.verified)throw new Error(r.message||r.error||'The headset didn’t confirm the noise setting. Refresh before trying again.');
-  if(!r.state)adopt(await api('/api/overview'));
+  if(!r.state)adopt(await request('/api/overview'));
   ok=true;if(!anc.m.queued)message(r.message||'Noise cancellation updated');
  }).catch(e=>{clearTimeout(anc.timer);message(e.message,true);})
  .finally(()=>{anc.m=noiser(anc.m,{type:ok?'ok':'fail'});render();pump();});
 }
 
 // ---- Connections ----
-function adopt(next){if(stateMode()){const m={};if(next&&'noise' in next)m.noise=next.noise;if(next?.battery!=null)m.battery=next.battery;state={...state,...m};return;}state=next;receivedAt=Date.now();}
+function adopt(next){if(stateMode()){const m={};if(next&&'noise' in next)m.noise=next.noise;if(next?.battery!=null)m.battery=next.battery;state={...state,...m};return;}state=next;slotOrder=settleSlots(slotOrder,next?.devices);receivedAt=Date.now();}
 // A noise response may carry an empty device list (Android without an earlier overview): merge only what it verified.
 function adoptNoise(next){
  if(Array.isArray(next.devices)&&next.devices.length||stateMode())return adopt(next);
@@ -393,7 +432,7 @@ function adoptNoise(next){
 }
 // Every connection input goes through act: it runs at once when nothing else does, else it becomes the one queued intent
 // (latest wins; the same intent again cancels it), drawn as queued until the running work ends.
-function workRunning(){return changeRunning()||anc.m.kind==='sending';}
+function workRunning(){return changeRunning()||anc.m.kind==='sending'||rs.kind==='sending';}
 function act(intent){
  if(workRunning()){uiSend({type:'drop-choice'});queueSend({type:'hold',intent});render();return;}
  if(queued())queueSend({type:'cancel'});
@@ -405,13 +444,11 @@ function cancelQueued(){queueSend({type:'cancel'});render();}
 function runIntent(i,fromQueue=true){
  if(i.action==='switch')return startSwitchNow(i.target,i.replace,fromQueue);
  if(i.action==='here')return stateMode()?startSwitchNow(ST.here,i.replace,fromQueue):useHereNow(i.replace,i.label,fromQueue);
- const d=deviceByAddress(i.address);
- if(!d||!live()){if(fromQueue)message(`${i.action==='connect'?'Connect':'Disconnect'} not sent: the headphones aren’t reachable now`,true);return render();}
- if(i.action==='disconnect'){if(!d.connected){message(`${d.name} is already disconnected.`,'info');return render();}return performNow(i,fromQueue);}
- if(d.connected){message(`${d.name} is already connected.`,'info');return render();}
- const full=state.devices.filter(x=>x.connected).length>=2,replace=i.replace&&deviceByAddress(i.replace)?.connected?i.replace:null;
- if(full&&!replace){uiSend({type:'pick',address:i.address});message('');return render();} // the slots filled meanwhile: ask, never guess
- performNow({action:'connect',address:i.address,...(replace?{replace}:{})},fromQueue);
+ const {decision,body}=releaseCheck(i,state?.devices||[],live());
+ if(decision==='run')return performNow(body,fromQueue);
+ if(decision==='busy'){uiSend({type:'pick',address:i.address});message('');return render();} // the slots filled meanwhile: ask, never guess
+ if(decision==='unreachable'&&!fromQueue)return render();
+ message(releaseText(decision,nameOf(i.address),i.action),decision==='unreachable'?true:'info');return render();
 }
 function perform(data){if(live()||changeRunning())act(data);}
 async function performNow(data,fromQueue){
@@ -419,18 +456,18 @@ async function performNow(data,fromQueue){
  const opener=choosingAddr();mutations++;uiSend({type:'start',...body});if(!fromQueue)message('');render();
  data=body;
  try{
-  const r=await api('/api/override',data);
+  const r=await request('/api/override',{body:data});
   if(r.state)adopt(r.state);
   if(!r.ok||!r.verified)throw new Error(r.message||r.error||'The headset didn’t confirm the change. Refresh before trying again.');
   if(data.action==='connect'){const i=data.replace?slotOrder.indexOf(data.replace):slotOrder.indexOf(null);if(i>=0)slotOrder[i]=data.address;}
-  if(!r.state)adopt(await api('/api/overview'));
+  if(!r.state)adopt(await request('/api/overview'));
   message(r.message||(data.action==='connect'?`${nameOf(data.address)} connected`:`${nameOf(data.address)} disconnected`));
  }catch(e){message(e.message,true);}
  finally{mutations++;uiSend({type:'settled'});render();pump();if(opener)focusRow(opener);}
 }
 function connect(address){
  const target=deviceByAddress(address);if(!target||!live()&&!changeRunning())return;
- if(target.connected)return message(`${target.name} is already connected.`);
+ if(target.connected)return message(`${target.name} is already connected`);
  // A slot that a Disconnect in flight frees counts as open: the connect queues behind it. (A queued Disconnect does not:
  // this connect replaces it, one queued intent at a time.)
  const leaving=[mut()].filter(a=>a?.action==='disconnect').map(a=>a.address);
@@ -452,12 +489,7 @@ function hereAddress(){return state?roles()[state.here]:null;}
 function switchSource(){return window.Android?'android-app':state?.here==='mac'?'mac-popover':'web';}
 // Resolves with the controller's reply whatever its outcome; busy and error replies are answers, not exceptions.
 function switchCall(body){
- if(window.Android)return new Promise(resolve=>{const id=String(++seq);const timer=setTimeout(()=>{bridgeCalls.delete(id);resolve({ok:false,error_key:'timeout'});},160000);
-  bridgeCalls.set(id,{resolve:r=>{clearTimeout(timer);resolve(r);}});const json=JSON.stringify(body);
-  if(typeof Android.switchHere==='function')Android.switchHere(id,json);else Android.request(id,'/api/switch',json);});
- const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),160000);
- return fetch('/api/switch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:abort.signal}).then(r=>r.json())
-  .catch(e=>({ok:false,error_key:e.name==='AbortError'?'timeout':'unreachable'})).finally(()=>clearTimeout(timer));
+ return request('/api/switch',{body,timeout:DEADLINE.change}).catch(e=>e.reply||{ok:false,error_key:e.timedOut?'timeout':'unreachable'});
 }
 function useHere(replace){
  if(stateMode())return startSwitch(ST.here,replace);
@@ -470,11 +502,11 @@ async function useHereNow(replace,label,fromQueue){
  const here=hereAddress();if(!here)return;
  mutations++;uiSend({type:'start',action:'connect',address:here,replace,label,here:true});
  message(replace?MSG.replacing.replace('{label}',label):MSG.pending,'pending');render();
- const body={source:switchSource(),request_id:Math.random().toString(36).slice(2,10)};if(replace)body.replace=replace;
- let r;try{r=await switchCall(body);}catch(e){r=null;}
+ const body={source:switchSource(),request_id:rid()};if(replace)body.replace=replace;
+ const r=await switchCall(body);
  mutations++;uiSend(r&&r.busy?{type:'busy',slots:r.slots}:{type:'settled'});
  if(r&&r.ok&&r.verified){
-  if(r.state)adopt(r.state);else try{adopt(await api('/api/overview'));}catch(e){}
+  if(r.state)adopt(r.state);else try{adopt(await request('/api/overview'));}catch(e){}
   const i=replace?slotOrder.indexOf(replace):slotOrder.indexOf(null);if(i>=0&&!slotOrder.includes(here))slotOrder[i]=here;
   message(MSG.ok);
  }else if(r&&r.busy)message('');
@@ -506,7 +538,7 @@ async function refresh(deferred){
  if(refreshing)return;
  if(workRunning()||queued()){refreshWanted=true;syncControls();return;}
  refreshing=true;uiSend({type:'drop-choice'});syncControls();const gen=mutations;
- try{const next=await api('/api/overview');if(gen===mutations)adopt(next);if(deferred!==true||unreachable())message(unreachable()?'No controller can reach the headset right now. Connect it to a phone, PC or Mac in Bluetooth settings, then refresh.':'',unreachable()?'info':false);}catch(e){message(e.message,true);}
+ try{const next=await request('/api/overview');if(gen===mutations)adopt(next);if(deferred!==true||unreachable())message(unreachable()?'No controller can reach the headset right now. Connect it to a phone, PC or Mac in Bluetooth settings, then refresh.':'',unreachable()?'info':false);}catch(e){message(e.message,true);}
  finally{refreshing=false;render();if(!state)syncControls();}
 }
 
@@ -514,7 +546,9 @@ async function refresh(deferred){
 // ST.snap is the controller's last snapshot; ST.taps holds a tap whose POST has not answered yet (shown at once) or one
 // the controller never took (network). Nothing here infers a connection state of its own.
 // ST.link: the link machine (linker); ST.taps: the tap machine (tapper). Each is written only through its function.
-const ST={link:'boot',snap:null,at:0,offset:0,seq:null,boot:null,taps:IDLE,here:null}; // boot: the controller run that seq counts in
+const ST={link:'boot',snap:null,at:0,offset:0,seq:null,boot:null,taps:IDLE,here:null,hereRank:0}; // boot: the controller run that seq counts in
+// Which controller serves this page: a live snapshot's own answer (3) beats the cached read (2), which beats a guess (1).
+function setHere(h,rank){if(h&&rank>=ST.hereRank){ST.here=h;ST.hereRank=rank;}}
 function linkSend(e){ST.link=linker(ST.link,e);}
 function tapSend(e){ST.taps=tapper(ST.taps,e);}
 const STEP={reading:'Checking the headphones'}; // first step shown before the controller answers (contract steps.reading)
@@ -527,18 +561,9 @@ function rid(){return Math.random().toString(36).slice(2,10);}
 // `boot` names the controller run that `after` counts in: a restarted controller (seq from 0 again) answers at once.
 async function fetchState(after,wait,boot){
  const q=after==null?'':`?after=${after}&wait=${wait}`+(boot?`&boot=${encodeURIComponent(boot)}`:'');
- // The long-poll waits up to `wait` s on the controller; 10 s more means the link is gone (retried with backoff).
- const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),((wait||0)+10)*1000);
- const r=await fetch('/api/state'+q,{cache:'no-store',signal:abort.signal}).finally(()=>clearTimeout(timer));
- if(r.status===404)return null;
- if(!r.ok)throw new Error('state '+r.status);
- return r.json();
-}
-// The switch POST answers at once (an operation is accepted or refused); 15 s means the controller is not answering.
-async function postJSON(path,body,ms=15000){
- const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),ms);
- try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:abort.signal});return await r.json();}
- catch(e){return null;}finally{clearTimeout(timer);}
+ // The long-poll waits up to `wait` s on the controller; the grace after it means the link is gone (retried with backoff).
+ try{return await request('/api/state'+q,{timeout:(wait||0)*1000+DEADLINE.pollGrace});}
+ catch(e){if(e.status===404)return null;throw e.status?new Error('state '+e.status):e;}
 }
 function enterState(s){linkSend('snapshot');applySnap(s);follow();setInterval(tick,1000);}
 async function follow(){
@@ -552,7 +577,7 @@ async function follow(){
 }
 function applySnap(s){
  ST.snap=s;ST.seq=s.seq;ST.boot=s.boot||null;ST.at=Date.now()/1000;ST.offset=(s.now||ST.at)-ST.at;
- if(!ST.here)ST.here=s.here||s.headset?.controllers?.[0]?.id||'pc';
+ setHere(s.here,3);setHere(s.headset?.controllers?.[0]?.id||'pc',1);
  if(s.operation)tapSend({type:'operation'});
  const prev=state;state=overviewFrom(s);
  if(prev&&noiseShown(anc.m))state.noise=prev.noise; // an ANC write in flight keeps its own pending value
@@ -577,7 +602,7 @@ function shownOp(){const f=ST.taps.kind==='refused'?ST.taps.fail:null;return tap
 function opRunning(){const o=tapOp()||serverOp();return !!o&&!o.result;}
 function agoText(sec){if(sec==null)return '';if(sec<3)return 'just now';if(sec<60)return `${Math.round(sec)} s ago`;if(sec<3600)return `${Math.round(sec/60)} min ago`;return 'at '+clock(Date.now()/1000-sec);}
 function secs(v){return (Math.round(v*10)/10).toFixed(1)+' s';}
-function the(role){return role===ST.here?'this '+(role==='phone'?'phone':labels[role]):role==='phone'?'the phone':'the '+(labels[role]||'device');}
+function the(role){return role===ST.here?'this '+roleWord(role):'the '+(roleWord(role)||'device');}
 const SOURCE_WORDS={desk:'the desk bar',couch:'the couch',web:'the dashboard','mac-popover':'the Mac','mac-menu':'the Mac','android-app':'the phone','android-tile':'the phone',omarchy:'the PC popup',repair:'a re-pair'};
 
 function renderState(){
@@ -587,7 +612,7 @@ function stateHeader(){
  if(!ST.snap)return;
  const s=ST.snap,h=s.headset||{},count=$('slot-count'),status=$('headset-status'),sub=count.parentElement;
  const n=(s.slots||[]).filter(x=>x.state==='connected').length,age=h.read_age==null?null:h.read_age+since();
- const via=h.via?(h.via===ST.here?'this '+(h.via==='phone'?'phone':labels[h.via]):labels[h.via]||h.via):'a controller';
+ const via=h.via?(h.via===ST.here?'this '+roleWord(h.via):labels[h.via]||h.via):'a controller';
  $('live-dot').className=ST.link==='lost'?'led checking':opRunning()?'led pending':h.reachable?'led':'led idle';
  const forms=ST.link==='lost'?[['','Reconnecting to the controller…']]
   :!h.reachable?[['','Not reachable'+(age!=null?' · last read '+agoText(age):'')],['','Not reachable']]
@@ -640,7 +665,7 @@ function renderOp(){
   if(res.ok)r.append(node('span','',`${res.text||MSG.ok} · ${secs(res.seconds||0)}`));
   else{
    // What the controller's state shows now, so the next move is obvious (the reason is on the failed step).
-   const held=(ST.snap?.slots||[]).filter(x=>x.state==='connected').map(x=>x.role===ST.here?'this '+(x.role==='phone'?'phone':labels[x.role]):x.label||x.name);
+   const held=(ST.snap?.slots||[]).filter(x=>x.state==='connected').map(x=>x.role===ST.here?'this '+roleWord(x.role):x.label||x.name);
    r.append(node('span','',failedStep?(held.length?'Still on '+held.join(' and '):'Not connected anywhere'):(res.text||MSG.errors[res.error_key]||MSG.errors.unreachable)));
    const again=node('button','btn connect','Try again');again.type='button';again.onclick=()=>startSwitch(o.target);r.append(again);
   }
@@ -679,7 +704,7 @@ function renderStateCups(){
   }
   const dev=node('div','dev');dev.append(icon(deviceIcon(d)));cup.append(dev,node('div','name',d.name||'Device'));
   if(x.replacing)cup.append(node('div','tag',`Replacing ${nameOf(x.replacing)}`));
-  else if(d.role&&d.role===ST.here){const tag=node('div','tag here');tag.append(node('i'),document.createTextNode('This '+(d.role==='phone'?'phone':labels[d.role])));cup.append(tag);}
+  else if(d.role&&d.role===ST.here){const tag=node('div','tag here');tag.append(node('i'),document.createTextNode('This '+roleWord(d.role)));cup.append(tag);}
   else cup.append(node('div','tag',d.role?labels[d.role]||'':''));
   if(pend)pendControl(cup,{...x,pend},d.name);
   else if(target){
@@ -724,7 +749,7 @@ function renderStateDevices(){
   const b=node('button','btn connect');b.type='button';
   if(role){
    // A role device is a switch target: the controller releases a slot if needed (keeping the phone) and connects it.
-   b.textContent=role===ST.here?'Use here':'Move to '+(role==='phone'?'phone':labels[role]);b.dataset.switch='true';
+   b.textContent=role===ST.here?'Use here':'Move to '+roleWord(role);b.dataset.switch='true';
    b.setAttribute('aria-label',`Move the headphones to ${the(role)}`);b.onclick=()=>startSwitch(role);
    if(waiting){b.className='btn connect queued';b.replaceChildren(node('span','ring'),node('span','','Queued · cancel'));b.setAttribute('aria-label',`Cancel the queued move to ${the(role)}`);}
   }else if(choosingHere){b.className='btn connect pressed';b.textContent='Connect';b.setAttribute('aria-pressed','true');b.setAttribute('aria-label',`Connect ${d.name}`);b.onclick=()=>cancelChoice(true);}
@@ -768,20 +793,22 @@ async function startSwitchNow(target,replace,fromQueue){
  tapSend({type:'tap',tap:{target,phase:'reading',started_at:serverNow(),source:switchSource(),steps:[{name:'reading',label:STEP.reading,state:'active',since:serverNow()}],result:null}});
  render();
  const body={source:switchSource(),request_id:rid(),target};if(replace)body.replace=replace;
- const r=await postJSON('/api/switch',body);
- if(r&&r.operation){tapSend({type:'answered'});ST.snap=foldAccepted(ST.snap,ST.seq,r);}
- else if(!r||r.accepted!==true){const text=r?.error||MSG.errors.unreachable;tapSend({type:'refused',fail:{target,started_at:serverNow(),at:serverNow(),steps:[],result:{ok:false,text,seconds:0}}});}
+ // The accepting POST answers at once: an operation is accepted or refused; no answer in time is a timeout, not a refusal.
+ const r=await request('/api/switch',{body,timeout:DEADLINE.accept}).catch(e=>e.reply||{accepted:false,error_key:e.timedOut?'timeout':'unreachable'});
+ if(r.operation){tapSend({type:'answered'});ST.snap=foldAccepted(ST.snap,ST.seq,r);}
+ else if(r.accepted!==true){const text=r.error||MSG.errors[r.error_key]||MSG.errors.unreachable;tapSend({type:'refused',fail:{target,started_at:serverNow(),at:serverNow(),steps:[],result:{ok:false,text,seconds:0}}});}
  else tapSend({type:'answered'});
  render();pump();
 }
-async function cancelSwitch(){await postJSON('/api/switch/cancel',{source:switchSource()});}
+// A cancel the controller refuses or does not answer is said in the status line (the operation keeps running).
+async function cancelSwitch(){try{const r=await request('/api/switch/cancel',{body:{source:switchSource()},timeout:DEADLINE.accept});if(r.ok===false)throw failure(r.error||'The controller didn’t cancel the switch',{reply:r});}catch(e){message(e.timedOut?MSG.errors.timeout:e.reply?e.message:MSG.errors.unreachable,true);}}
 async function refreshState(){
  // A fresh headset read: the controller folds it into the state the long-poll delivers. A press while work runs reads
  // once it ends (pump).
  if(refreshing)return;
  if(workRunning()||queued()){refreshWanted=true;syncControls();return;}
  refreshing=true;syncControls();
- try{await api('/api/overview');}catch(e){message(e.message,true);}finally{refreshing=false;syncControls();}
+ try{await request('/api/overview');}catch(e){message(e.message,true);}finally{refreshing=false;syncControls();}
 }
 function tick(){
  if(!stateMode()||!ST.snap)return;
@@ -837,7 +864,7 @@ const ridges=(()=>{
  }
  new ResizeObserver(()=>draw()).observe(canvas);
  darkScheme.addEventListener('change',()=>draw());
- return {set,draw};
+ return {set};
 })();
 
 // ---- Mac popover: report the content height so the native popover fits it (no-op outside WKWebView) ----
@@ -858,7 +885,9 @@ const level=$('noise-level');
 level.addEventListener('input',()=>{anc.dragging=true;setFill();const n=shownNoise();if(!n)return;const preview={level:Number(level.value),enabled:true};
  ridges.set(preview);const readout=$('noise-readout');readout.replaceChildren(node('b','',`Level ${preview.level}`),document.createTextNode(' / 10'));$('noise-current').textContent=`On · level ${preview.level} of 10`;});
 level.addEventListener('change',()=>{anc.dragging=false;const lvl=Number(level.value);const cur=shownNoise();if(cur&&cur.enabled&&Number(cur.level)===lvl){renderNoise();return;}requestNoise(lvl,true);});
-level.addEventListener('pointerup',()=>{if(anc.dragging){anc.dragging=false;}});
+// A drag that ends without a change (back to the start value, cancelled, focus lost) must not freeze the readout.
+for(const t of ['pointerup','lostpointercapture'])level.addEventListener(t,()=>{anc.dragging=false;});
+for(const t of ['pointercancel','blur'])level.addEventListener(t,()=>{if(anc.dragging){anc.dragging=false;renderNoise();}});
 $('noise-enabled').addEventListener('change',e=>{const cur=shownNoise();const lvl=cur?Number(cur.level):Number(level.value);requestNoise(lvl,e.target.checked);});
 $('refresh').onclick=refresh;
 setInterval(()=>{if(!stateMode()&&state&&live()&&!mut())headerStatus($('slot-count').textContent.split(' connected')[0]);},30000);
@@ -868,16 +897,34 @@ $('settings').onclick=()=>{
  if(!state&&window.Android){Android.settings();return;}if(!state)return;
  $('role-fields').replaceChildren();
  for(const id of roleIds){const label=node('label','',labels[id]);label.htmlFor='role-'+id;const select=node('select');select.id='role-'+id;const empty=node('option','','Not identified');empty.value='';select.append(empty);for(const d of state.devices||[]){const option=node('option','',d.name);option.value=d.address;select.append(option);}select.value=roles()[id]||'';$('role-fields').append(label,select);}
- $('native-settings').hidden=!window.Android;$('open-window').hidden=!(popover||window.webkit?.messageHandlers?.boseOpenWindow);$('settings-dialog').showModal();reportSize();
+ $('native-settings').hidden=!window.Android;$('open-window').hidden=!(popover||window.webkit?.messageHandlers?.boseOpenWindow);rolesError('');renderSave();$('settings-dialog').showModal();reportSize();
 };
-$('save-roles').onclick=async()=>{const next={};for(const id of roleIds)if($('role-'+id).value)next[id]=$('role-'+id).value;try{await api('/api/roles',{roles:next});$('settings-dialog').close();await refresh();}catch(e){message(e.message,true);}};
+// Save devices (machine 7): shown at once, sent alone (after any change or noise write), failure kept inside the dialog.
+function renderSave(){
+ const b=$('save-roles'),wanted=rs.kind==='wanted',sending=rs.kind==='sending';
+ b.classList.toggle('queued',wanted);b.setAttribute('aria-busy',String(sending));
+ b.replaceChildren(...(wanted?[node('span','ring'),node('span','','Saves after the change')]:[node('span','',sending?'Saving…':'Save devices')]));
+}
+function rolesError(text){$('roles-error').textContent=text||'';}
+$('save-roles').onclick=()=>{const next={};for(const id of roleIds)if($('role-'+id).value)next[id]=$('role-'+id).value;rolesError('');rolesSend({type:'save',roles:next});pump();};
+async function saveRolesNow(){
+ rolesSend({type:'send'});
+ try{
+  await request('/api/roles',{body:{roles:rs.roles}});
+  rolesSend({type:'done'});const dialog=$('settings-dialog');if(dialog.open)dialog.close();
+  message('Controller settings saved');refresh(true);
+ }catch(e){rolesSend({type:'fail'});if($('settings-dialog').open)rolesError(e.message);else message(e.message,true);}
+ pump();
+}
 $('native-settings').onclick=()=>Android.settings();
 $('open-window').onclick=()=>{$('settings-dialog').close();window.webkit?.messageHandlers?.boseOpenWindow?.postMessage(null);};
-$('settings-dialog').addEventListener('close',()=>reportSize());
+$('settings-dialog').addEventListener('close',()=>{rolesSend({type:'drop'});reportSize();});
 
 ridges.set(null);syncControls();
 (async()=>{
- try{const cached=await api('/api/cached');if(cached?.here)ST.here=cached.here;if(cached&&cached.devices&&cached.devices.length){adopt(cached);render();}}catch(e){}
+ // The cached read is only a first paint: it is dropped once any state (live or an overview) has been adopted, and it never
+ // replaces what a live snapshot said about the controller that serves this page.
+ request('/api/cached').then(c=>{const was=ST.here;setHere(c?.here,2);if(ST.snap){if(ST.here!==was){state={...state,here:ST.here};render();}return;}if(!state&&c?.devices?.length){adopt(c);render();}}).catch(()=>{});
  // The shared state machine when the controller has it; the old overview polling only on a 404 (older controller) or Android's bridge.
  if(!window.Android){try{const s=await fetchState(null,0);if(s){enterState(s);return;}}catch(e){}}
  linkSend('gone');await refresh();

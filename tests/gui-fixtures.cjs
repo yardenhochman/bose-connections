@@ -23,7 +23,9 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
  if(scale!==1){const np=browser.newPage.bind(browser);browser.newPage=(o={})=>np({deviceScaleFactor:scale,...o});}
  const page=await browser.newPage({viewport:{width:1280,height:950}});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
- let cur=null,overviewCalls=0,overrideHandler=null,switchHandler=null,switchReplied=0;const posts=[],switchPosts=[];
+ let cur=null,overviewCalls=0,overrideHandler=null,switchHandler=null,switchReplied=0;const posts=[],switchPosts=[],rolePosts=[];
+ // Scripted replies of the settings, cached-read and cancel endpoints: {status?,json} (cancel may also be 'abort').
+ let rolesHandler=async()=>({json:{ok:true}}),cachedHandler=async()=>({json:{devices:[]}}),cancelHandler=async()=>({json:{ok:true}});
  // GET /api/state: null = an older controller (404), so the page keeps its overview polling; else a scripted long-poll.
  let states=null;const stateGets=[],cancels=[];
  // One mutation at a time toward the controller: the most /api/override + /api/switch requests ever open at once.
@@ -33,7 +35,8 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
   // Without BOSE_URL the page itself comes from this checkout's web/, so no running helper is needed.
   if(!process.env.BOSE_URL)await page.route(u=>!new URL(u).pathname.startsWith('/api/'),r=>{const p=new URL(r.request().url()).pathname,f=path.join(web,p==='/'?'index.html':p);const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml'};return f.startsWith(web)&&fs.existsSync(f)&&fs.statSync(f).isFile()?r.fulfill({body:fs.readFileSync(f),contentType:types[path.extname(f)]||'application/octet-stream'}):r.fulfill({status:404,body:''});});
   await page.route('**/fonts/*.woff2',r=>{const f=path.join(fonts,path.basename(new URL(r.request().url()).pathname));return fs.existsSync(f)?r.fulfill({body:fs.readFileSync(f),contentType:'font/woff2'}):r.fulfill({status:404,body:''});});
-  await page.route('**/api/cached',r=>r.fulfill({json:{devices:[]}}));
+  await page.route('**/api/cached',async r=>{const x=await cachedHandler();return r.fulfill({status:x.status||200,json:x.json}).catch(()=>{});});
+  await page.route('**/api/roles',async r=>{rolePosts.push(r.request().postDataJSON());const x=await rolesHandler();return r.fulfill({status:x.status||200,json:x.json});});
   await page.route('**/api/overview',r=>{overviewCalls++;return r.fulfill({json:cur});});
   await page.route('**/api/override',async r=>{const body=r.request().postDataJSON();posts.push({body,at:Date.now()});enter();try{const res=await overrideHandler(body);return r.fulfill({json:res});}finally{leave();}});
   await page.route(u=>new URL(u).pathname==='/api/state',async r=>{
@@ -46,7 +49,7 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
    if(states.dropped){states.dropped=false;return r.abort('connectionreset').catch(()=>{});} // the controller went away mid-poll
    try{await r.fulfill({json:{...states.snap,now:Date.now()/1000}});}catch(e){}
   });
-  await page.route('**/api/switch/cancel',async r=>{cancels.push(r.request().postDataJSON());if(states?.onCancel)states.onCancel();return r.fulfill({json:{ok:true}});});
+  await page.route('**/api/switch/cancel',async r=>{cancels.push(r.request().postDataJSON());if(states?.onCancel)states.onCancel();const x=await cancelHandler();return x==='abort'?r.abort('connectionreset'):r.fulfill({status:x.status||200,json:x.json});});
   await page.route('**/api/switch',async r=>{const body=r.request().postDataJSON();switchPosts.push({body,at:Date.now()});enter();try{const res=await switchHandler(body);switchReplied=Date.now();return r.fulfill({json:res});}finally{leave();}});
  };
  await wire(page);
@@ -67,7 +70,7 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
  check(!await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),'Mobile horizontal overflow (offline)');
 
  // Live check found no controller that reaches the headset: last-known slots, reasons per controller
- cur={...overview([DEV.phone.address]),reachable:false,cached:true,checked:Date.now()/1000,observed:Math.floor(Date.now()/1000)-3*3600,
+ cur={...overview([DEV.phone.address]),reachable:false,cached:true,checked:Date.now()/1000,observed:Math.floor(Date.now()/1000)-Math.min(3*3600,Math.max(60,Math.floor((Date.now()-new Date().setHours(0,0,0,0))/1000)-60)),
   controllers:[{controller:'pc',reachable:false,link:false,error:'Headset is not connected to this PC'},{controller:'phone',reachable:false,error:'Controller unavailable: ConnectionRefusedError'},{controller:'mac',reachable:false,error:'Controller unavailable: TimeoutError'}]};
  await page.setViewportSize({width:390,height:844});await page.reload();
  await page.getByText('Not reachable · last known',{exact:false}).waitFor();await ready();
@@ -141,6 +144,15 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
  await scheme('light');check(await ridgesClear(),'ANC-off ridges climb into the caption (desktop light)');
  await page.setViewportSize({width:390,height:844});await ready();
  await page.locator('#noise-enabled').click();await page.waitForFunction(()=>document.querySelector('#noise-current').textContent==='On · level 8 of 10');
+
+ // A drag that ends without a change must not freeze the readout: pointerup, a cancelled pointer, lost capture, lost focus
+ for(const ev of ['pointerup','pointercancel','lostpointercapture','blur']){
+  await page.locator('#noise-level').evaluate(el=>{el.value='2';el.dispatchEvent(new Event('input',{bubbles:true}));});
+  check((await page.locator('#noise-current').textContent())==='On · level 2 of 10',`${ev}: the drag previews its level`);
+  await page.locator('#noise-level').evaluate((el,e)=>el.dispatchEvent(new Event(e)),ev);
+  await page.locator('#refresh').click();
+  await page.waitForFunction(()=>document.querySelector('#noise-current').textContent==='On · level 8 of 10'&&document.querySelector('#noise-level').value==='8',null,{timeout:3000}).catch(()=>{throw Error(`After ${ev} the noise readout stays frozen on the dragged value`);});
+ }
 
  // Disconnect: pending immediately, then render from state
  overrideHandler=async b=>{await sleep(600);cur=overview([DEV.pc.address],cur.noise);return {ok:true,verified:true,message:'Android phone disconnected',state:cur};};
@@ -290,6 +302,43 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
  await shot(page,'phone-settings.png',false);
  await page.getByRole('button',{name:'Close',exact:true}).click();
 
+ // Save devices (docs/state-machines.md 7): pending at once, sent once, failure inside the dialog, waits for running work
+ {
+  const openSettings=async()=>{await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByText('Controller settings',{exact:true}).waitFor();};
+  const save=page.locator('#save-roles'),isOpen=()=>page.evaluate(()=>document.querySelector('#settings-dialog').open);
+  rolePosts.length=0;rolesHandler=async()=>{await sleep(500);return {json:{ok:true}};};
+  await openSettings();await save.click();await save.click();
+  check((await save.textContent())==='Saving…','Save shows "Saving…" at once: '+await save.textContent());
+  await page.waitForFunction(()=>!document.querySelector('#settings-dialog').open,null,{timeout:3000});
+  check(rolePosts.length===1&&Object.keys(roles).every(k=>rolePosts[0].roles?.[k]===roles[k]),'A double click sends the save once: '+JSON.stringify(rolePosts));
+  await page.getByText('Controller settings saved',{exact:true}).waitFor({timeout:3000});
+  // a refused save stays in the dialog with the values kept
+  rolePosts.length=0;rolesHandler=async()=>({status:400,json:{error:'That device cannot be the Mac'}});
+  await openSettings();await page.selectOption('#role-mac',DEV.tv.address);await save.click();
+  await page.locator('#roles-error',{hasText:'That device cannot be the Mac'}).waitFor({timeout:3000});
+  check(await isOpen()&&await page.locator('#roles-error').isVisible(),'A failed save is shown inside the open dialog');
+  check(await page.locator('#role-mac').inputValue()===DEV.tv.address&&(await save.textContent())==='Save devices','A failed save keeps the form values and the button returns');
+  await shot(page,'phone-settings-error.png',false);
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  // while a change runs the save waits (drawn as queued) and goes once it ends; closing the dialog drops a waiting save
+  rolePosts.length=0;rolesHandler=async()=>({json:{ok:true}});
+  overrideHandler=async b=>{await sleep(1200);cur=overview([DEV.pc.address],cur.noise);return {ok:true,verified:true,message:'Android phone disconnected',state:cur};};
+  await page.getByRole('button',{name:'Disconnect Android phone'}).click();await page.locator('.cup.pending',{hasText:'Disconnecting…'}).waitFor({timeout:1000});
+  await openSettings();await save.click();
+  check((await save.textContent())==='Saves after the change'&&await save.evaluate(el=>el.classList.contains('queued')),'Save during a change reads "Saves after the change": '+await save.textContent());
+  await sleep(300);check(rolePosts.length===0,'A save waits for the running change');
+  await page.waitForFunction(()=>!document.querySelector('#settings-dialog').open,null,{timeout:5000});
+  check(rolePosts.length===1,'The waiting save is sent once the change ended: '+rolePosts.length);
+  await page.getByText('Controller settings saved',{exact:true}).waitFor({timeout:3000});
+  rolePosts.length=0;
+  overrideHandler=async b=>{await sleep(1200);cur=overview([DEV.pc.address,DEV.phone.address],cur.noise);return {ok:true,verified:true,message:'Android phone connected',state:cur};};
+  await page.getByRole('button',{name:'Connect Android phone'}).click();await page.locator('.cup.pending',{hasText:'Connecting…'}).waitFor({timeout:1000});
+  await openSettings();await save.click();await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByText('Android phone connected').waitFor({timeout:5000});await sleep(400);
+  check(rolePosts.length===0,'Closing the dialog drops a save that was not sent yet');
+  await save.evaluate(el=>el.textContent).then(t=>check(t==='Save devices','The button is back to "Save devices" after a dropped save: '+t));
+ }
+
  // Cached state is read-only
  cur={...overview(both),reachable:false,cached:true,observed:Math.floor(Date.now()/1000)-3600,controllers:[]};
  await page.reload();await page.getByText(/^last known /).waitFor();
@@ -398,7 +447,8 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
  await sw.getByText(M.errors.keep_one,{exact:true}).waitFor();
  // Use here during a noise write: queued (not disabled), the same tap again cancels, then it goes when the write ends
  cur=overview([DEV.phone.address]);await sw.goto(base);await sw.getByText('Live · just now').waitFor();await ready(sw);
- posts.length=0;switchPosts.length=0;overrideHandler=async b=>{await sleep(900);cur=overview([DEV.phone.address],{level:b.level,enabled:b.enabled});return {ok:true,verified:true,message:'Noise cancellation updated',state:cur};};
+ posts.length=0;switchPosts.length=0;let releaseWrite,wroteAt=0;const writeHeld=new Promise(r=>{releaseWrite=r;}); // the fake noise write stays open until the test lets it answer
+ overrideHandler=async b=>{await writeHeld;cur=overview([DEV.phone.address],{level:b.level,enabled:b.enabled});wroteAt=Date.now();return {ok:true,verified:true,message:'Noise cancellation updated',state:cur};};
  switchHandler=async()=>{await sleep(300);cur=overview([DEV.phone.address,DEV.pc.address],cur.noise);return {ok:true,verified:true,message:M.ok,state:cur};};
  await sw.locator('#noise-level').evaluate(el=>{el.value='2';el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));});
  await sw.getByText('Setting level 2…').waitFor({timeout:200});
@@ -408,8 +458,9 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
  await settle();await shot(sw,'pending/phone-light-queued-here.png');
  await sw.locator('#use-here').click();check((await sw.locator('#use-here').textContent())==='Use here'&&await sw.locator('.cup.queued').count()===0,'The same tap again cancels it');
  await sw.locator('#use-here').click();
+ check(switchPosts.length===0,'Nothing is sent to the switch while the noise write is open');releaseWrite();
  await sw.getByText(M.ok,{exact:true}).waitFor({timeout:5000});
- check(switchPosts.length===1&&switchPosts[0].at>=posts[0].at+850,'The queued Use here is sent once, after the noise write answered');
+ check(switchPosts.length===1&&wroteAt>0&&switchPosts[0].at>=wroteAt,'The queued Use here is sent once, after the noise write answered');
  check(await sw.locator('.cup',{hasText:'Desktop PC'}).count()===1,'Use here landed');
  // Android WebView: the bridge's switchHere is used when present, with the same reply shape
  await sw.addInitScript(()=>{window.__switched=[];window.Android={request:(id,p,d)=>fetch(p,d?{method:'POST',headers:{'Content-Type':'application/json'},body:d}:{}).then(r=>r.text()).then(t=>window.finishRequest(id,t)),
@@ -550,6 +601,12 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
   states.set(scenes.choose());await st.getByRole('button',{name:'Cancel',exact:true}).waitFor();
   cancels.length=0;await st.getByRole('button',{name:'Cancel',exact:true}).click();await sleep(200);
   check(cancels.length===1,'Cancel posts /api/switch/cancel');
+  // A cancel the controller refuses, or never answers, is said in the status line
+  cancelHandler=async()=>({status:409,json:{error:'Nothing to cancel'}});await st.getByRole('button',{name:'Cancel',exact:true}).click();
+  await st.locator('#message.error',{hasText:'Nothing to cancel'}).waitFor({timeout:3000}).catch(()=>{throw Error('A refused cancel must show in the status line');});
+  cancelHandler=async()=>'abort';await st.getByRole('button',{name:'Cancel',exact:true}).click();
+  await st.locator('#message.error',{hasText:M.errors.unreachable}).waitFor({timeout:3000}).catch(()=>{throw Error('A cancel with no answer must show in the status line');});
+  cancelHandler=async()=>({json:{ok:true}});
 
   // Unreachable: unknown slots with their age, each controller's reason
   states.set(scenes.unreachable());await st.locator('.cup .chip',{hasText:'Unknown'}).first().waitFor();
@@ -570,6 +627,15 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
    const took=Date.now()-t0;check(took<6000,`After a controller restart the page must catch up at once, took ${took} ms`);
    states.set(scenes.idle());await st.locator('.cup',{hasText:'Desktop PC'}).waitFor({timeout:4000});
    check(stateGets.at(-1).after===states.snap.seq&&stateGets.at(-1).boot==='9f8e7d6c','after and boot follow the new run: '+JSON.stringify(stateGets.at(-1)));}
+
+  // A late cached read never overwrites live data, and the live snapshot's own controller beats the cached one
+  {cachedHandler=async()=>{await sleep(1500);return {json:overview([DEV.pc.address],undefined,{here:'mac',battery:99})};};
+   states.set({...scenes.idle(),here:'pc'});
+   const sh=await browser.newPage({viewport:{width:390,height:844}});sh.on('pageerror',e=>errors.push(e.message));await wire(sh);
+   await sh.goto(base);await sh.locator('.cup .chip',{hasText:'Connected'}).first().waitFor();await sleep(2200);
+   check((await sh.locator('#battery').textContent())==='62%','A late cached reply must not replace live data: '+await sh.locator('#battery').textContent());
+   check((await sh.locator('#use-here').getAttribute('aria-label')).endsWith('this PC'),'A late cached reply must not change the live controller: '+await sh.locator('#use-here').getAttribute('aria-label'));
+   await sh.close();cachedHandler=async()=>({json:{devices:[]}});states.set(scenes.idle());}
 
   // Screenshots: every scene, light + dark, phone + desktop. Times are frozen-ish: the shots are taken right after set().
   for(const [w,h,kind] of [[390,844,'phone'],[1280,900,'desktop']]){
