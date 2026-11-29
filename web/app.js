@@ -880,7 +880,9 @@ const level=$('noise-level');
 level.addEventListener('input',()=>{anc.dragging=true;setFill();const n=shownNoise();if(!n)return;const preview={level:Number(level.value),enabled:true};
  ridges.set(preview);const readout=$('noise-readout');readout.replaceChildren(node('b','',`Level ${preview.level}`),document.createTextNode(' / 10'));$('noise-current').textContent=`On · level ${preview.level} of 10`;});
 level.addEventListener('change',()=>{anc.dragging=false;const lvl=Number(level.value);const cur=shownNoise();if(cur&&cur.enabled&&Number(cur.level)===lvl){renderNoise();return;}requestNoise(lvl,true);});
-level.addEventListener('pointerup',()=>{if(anc.dragging){anc.dragging=false;}});
+// A drag that ends without a change (back to the start value, cancelled, focus lost) must not freeze the readout.
+for(const t of ['pointerup','lostpointercapture'])level.addEventListener(t,()=>{anc.dragging=false;});
+for(const t of ['pointercancel','blur'])level.addEventListener(t,()=>{if(anc.dragging){anc.dragging=false;renderNoise();}});
 $('noise-enabled').addEventListener('change',e=>{const cur=shownNoise();const lvl=cur?Number(cur.level):Number(level.value);requestNoise(lvl,e.target.checked);});
 $('refresh').onclick=refresh;
 setInterval(()=>{if(!stateMode()&&state&&live()&&!mut())headerStatus($('slot-count').textContent.split(' connected')[0]);},30000);
