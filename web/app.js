@@ -441,13 +441,11 @@ function cancelQueued(){queueSend({type:'cancel'});render();}
 function runIntent(i,fromQueue=true){
  if(i.action==='switch')return startSwitchNow(i.target,i.replace,fromQueue);
  if(i.action==='here')return stateMode()?startSwitchNow(ST.here,i.replace,fromQueue):useHereNow(i.replace,i.label,fromQueue);
- const d=deviceByAddress(i.address);
- if(!d||!live()){if(fromQueue)message(`${i.action==='connect'?'Connect':'Disconnect'} not sent: the headphones aren’t reachable now`,true);return render();}
- if(i.action==='disconnect'){if(!d.connected){message(`${d.name} is already disconnected.`,'info');return render();}return performNow(i,fromQueue);}
- if(d.connected){message(`${d.name} is already connected.`,'info');return render();}
- const full=state.devices.filter(x=>x.connected).length>=2,replace=i.replace&&deviceByAddress(i.replace)?.connected?i.replace:null;
- if(full&&!replace){uiSend({type:'pick',address:i.address});message('');return render();} // the slots filled meanwhile: ask, never guess
- performNow({action:'connect',address:i.address,...(replace?{replace}:{})},fromQueue);
+ const {decision,body}=releaseCheck(i,state?.devices||[],live());
+ if(decision==='run')return performNow(body,fromQueue);
+ if(decision==='busy'){uiSend({type:'pick',address:i.address});message('');return render();} // the slots filled meanwhile: ask, never guess
+ if(decision==='unreachable'&&!fromQueue)return render();
+ message(releaseText(decision,nameOf(i.address),i.action),decision==='unreachable'?true:'info');return render();
 }
 function perform(data){if(live()||changeRunning())act(data);}
 async function performNow(data,fromQueue){
@@ -466,7 +464,7 @@ async function performNow(data,fromQueue){
 }
 function connect(address){
  const target=deviceByAddress(address);if(!target||!live()&&!changeRunning())return;
- if(target.connected)return message(`${target.name} is already connected.`);
+ if(target.connected)return message(`${target.name} is already connected`);
  // A slot that a Disconnect in flight frees counts as open: the connect queues behind it. (A queued Disconnect does not:
  // this connect replaces it, one queued intent at a time.)
  const leaving=[mut()].filter(a=>a?.action==='disconnect').map(a=>a.address);
