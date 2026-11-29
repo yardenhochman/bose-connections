@@ -5,8 +5,10 @@
 static NSString *const BoseURL=@"http://127.0.0.1:8847/",*const BosePopoverURL=@"http://127.0.0.1:8847/?view=popover";
 // Texts of tests/switch-contract.json (checked verbatim by tests/test_mac_contract.py).
 static NSString *const BosePending=@"Connecting…",*const BoseReplacing=@"Replacing {label}…",*const BoseOk=@"Playing on Bose 700",*const BoseBusy=@"Both slots busy · choose one to replace",*const BoseReplace=@"Replace {label}",*const BoseRetryHint=@" · tap to retry";
+// Request deadlines (docs/state-machines.md 6b): a change may wait out a 150 s switch on the controller; a hung noise write or read must not hold the scheduler that long.
+static const NSTimeInterval BoseChangeDeadline=160,BoseNoiseDeadline=20,BoseReadDeadline=30;
 // Texts of the input rule shared with web/app.js (docs/state-machines.md 5, 6b).
-static NSString *const BoseNoiseDropped=@"Noise change not sent: the headphones aren’t reachable now";
+static NSString *const BoseNoiseDropped=@"Noise change not sent: the headphones aren’t reachable now",*const BoseHeldChange=@"applies when the change ends",*const BoseHeldSwitch=@"applies when the switch ends";
 static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*const BoseErrTimeout=@"Took too long to switch",*const BoseErrUnverified=@"The headphones didn’t confirm the switch",*const BoseErrKeepOne=@"Can’t replace that one: keep a phone, PC or Mac connected",*const BoseErrNoAudio=@"Connected, but no sound from the headphones",*const BoseErrAudioNotMoved=@"Headphones connected, but PC audio didn’t switch",*const BoseErrForgotten=@"The headphones forgot this PC · hold their Bluetooth button until “Ready to connect”";
 @interface WeakScript : NSObject <WKScriptMessageHandler>
 @property (weak) id<WKScriptMessageHandler> target;
@@ -46,6 +48,7 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
  NSDictionary *info=[[NSBundle mainBundle] infoDictionary];
  self.noiseM=BoseIdle();self.intentM=BoseIdle();
+ // Never used for scanning: creating it makes this app (not its Python helper child) the process macOS shows the Bluetooth permission prompt for (7ba4b65, Info.plist NSBluetooth*UsageDescription).
  self.bluetooth=[[CBCentralManager alloc] initWithDelegate:self queue:nil options:@{CBCentralManagerOptionShowPowerAlertKey:@NO}];
  self.server=[[NSTask alloc] init];self.server.executableURL=[NSURL fileURLWithPath:info[@"BosePython"]];self.server.arguments=@[info[@"BoseController"],@"--config",info[@"BoseConfig"]];
  NSMutableDictionary *environment=[[[NSProcessInfo processInfo] environment] mutableCopy];environment[@"BOSE_PARENT_PID"]=[NSString stringWithFormat:@"%d",getpid()];self.server.environment=environment;
@@ -164,7 +167,7 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
   NSDictionary *shown=[self shownNoise];BOOL on=[shown[@"enabled"] boolValue];NSNumber *level=shown[@"level"]?:@0;
   [self.deviceMenu addItem:[NSMenuItem separatorItem]];
   NSString *kind=self.noiseM[@"kind"],*sectionTitle=@"Noise cancellation";
-  if([kind isEqual:@"held"])sectionTitle=[NSString stringWithFormat:@"%@ · applies when the %@ ends",on?[NSString stringWithFormat:@"Level %d",[level intValue]]:@"Off",self.switchText?@"switch":@"change"];
+  if([kind isEqual:@"held"])sectionTitle=[NSString stringWithFormat:@"%@ · %@",on?[NSString stringWithFormat:@"Level %d",[level intValue]]:@"Off",self.switchText?BoseHeldSwitch:BoseHeldChange];
   else if(![kind isEqual:@"idle"])sectionTitle=on?[NSString stringWithFormat:@"Setting level %d…",[level intValue]]:@"Turning off…";
   NSMenuItem *section=[self item:sectionTitle selector:NULL data:nil];section.enabled=can;
   NSMenu *levels=[NSMenu new];levels.autoenablesItems=NO;
@@ -182,8 +185,8 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
  [self.deviceMenu addItem:[NSMenuItem separatorItem]];
  NSMenuItem *quit=[[NSMenuItem alloc] initWithTitle:@"Quit" action:@selector(terminate:) keyEquivalent:@"q"];quit.target=NSApp;[self.deviceMenu addItem:quit];
 }
-- (void)request:(NSString *)path data:(NSDictionary *)data completion:(void (^)(NSDictionary *,NSString *))completion {
- NSMutableURLRequest *r=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:[@"http://127.0.0.1:8847" stringByAppendingString:path]]];r.timeoutInterval=data?160:40;
+- (void)request:(NSString *)path data:(NSDictionary *)data deadline:(NSTimeInterval)deadline completion:(void (^)(NSDictionary *,NSString *))completion {
+ NSMutableURLRequest *r=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:[@"http://127.0.0.1:8847" stringByAppendingString:path]]];r.timeoutInterval=deadline;
  if(data){r.HTTPMethod=@"POST";[r setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];r.HTTPBody=[NSJSONSerialization dataWithJSONObject:data options:0 error:nil];}
  [[[NSURLSession sharedSession] dataTaskWithRequest:r completionHandler:^(NSData *raw,NSURLResponse *response,NSError *error){
   id parsed=raw?[NSJSONSerialization JSONObjectWithData:raw options:0 error:nil]:nil;NSDictionary *json=[parsed isKindOfClass:[NSDictionary class]]?parsed:nil;
@@ -197,12 +200,12 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
  if(self.refreshing)return;self.refreshing=YES;NSInteger gen=self.changes;[self rebuildMenu];
  __block BOOL settled=NO;
  // A reply is dropped when a change started after the read was sent or work is still running: it could undo a verified result.
- [self request:@"/api/cached" data:nil completion:^(NSDictionary *json,NSString *error){
+ [self request:@"/api/cached" data:nil deadline:BoseReadDeadline completion:^(NSDictionary *json,NSString *error){
   if(!settled&&gen==self.changes&&![self workRunning]&&!error&&json[@"devices"]){self.snapshot=json;[self rebuildMenu];}
  }];
- [self request:@"/api/overview" data:nil completion:^(NSDictionary *json,NSString *error){
+ [self request:@"/api/overview" data:nil deadline:BoseReadDeadline completion:^(NSDictionary *json,NSString *error){
   settled=YES;self.refreshing=NO;
-  if(gen!=self.changes||[self workRunning]){[self rebuildMenu];return;}
+  if(gen!=self.changes||[self workRunning]){if(BoseRefreshWanted(@"stale-read",NO))self.refreshWanted=YES;[self rebuildMenu];[self pump];return;}
   if(error||!json){
    if(self.snapshot){NSMutableDictionary *old=[self.snapshot mutableCopy];old[@"cached"]=@YES;self.snapshot=old;}
    if(!self.snapshot)[self say:error error:YES];
@@ -252,14 +255,17 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
  [NSApp activateIgnoringOtherApps:YES];[self.popover showRelativeToRect:button.bounds ofView:button preferredEdge:NSRectEdgeMinY];
  [self.popWeb.window makeFirstResponder:self.popWeb];
 }
-- (void)refreshClicked:(id)sender {[self say:nil error:NO];[self rebuildMenu];[self refreshMenu];}
+// A click while a read is out is remembered: that read may predate the change that prompted the click.
+- (void)refreshClicked:(id)sender {[self say:nil error:NO];if(BoseRefreshWanted(@"click",self.refreshing||[self workRunning]))self.refreshWanted=YES;[self rebuildMenu];[self refreshMenu];}
 - (void)openDashboard:(id)sender {[self.popover performClose:nil];[self showWindow];}
-- (NSString *)failureText:(NSDictionary *)json error:(NSString *)error {
+// A change ended: unless it brought its verified state, the menu may show the state from before it, so one read follows (pump sends it at idle).
+- (void)changeEnded:(BOOL)failed state:(NSDictionary *)state {if(BoseRefreshWanted(failed?@"change-failed":state?@"change-ok-with-state":@"change-ok-without-state",NO))self.refreshWanted=YES;}
+- (NSString *)failureText:(NSDictionary *)json error:(NSString *)error retry:(BOOL)retry {
  NSDictionary *texts=@{@"unreachable":BoseErrUnreachable,@"timeout":BoseErrTimeout,@"unverified":BoseErrUnverified,@"keep_one":BoseErrKeepOne,@"no_audio":BoseErrNoAudio,@"audio_not_moved":BoseErrAudioNotMoved,@"forgotten":BoseErrForgotten};
  NSString *key=json[@"error_key"];NSString *text=[key isKindOfClass:[NSString class]]?texts[key]:nil;
  if(!text&&[json[@"error_key"] isEqual:@"busy"])text=BoseBusy;
  if(!text)text=[error containsString:@"timed out"]?BoseErrTimeout:BoseErrUnreachable;
- return [text stringByAppendingString:BoseRetryHint];
+ return retry?[text stringByAppendingString:BoseRetryHint]:text;
 }
 // Every connection input goes through act: it runs at once when nothing else does, else it becomes the one queued intent
 // (latest wins, the same click again cancels it) until the running work ends and pump releases it.
@@ -275,8 +281,8 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
  NSDictionary *check=BoseReleaseCheck(intent,self.snapshot,[self isLive]);NSString *decision=check[@"decision"];
  if([decision isEqual:@"run"]){if([intent[@"action"] isEqual:@"here"])[self switchHere:intent[@"replace"]];else [self performNow:check[@"body"]];return;}
  NSString *name=intent[@"address"];for(NSDictionary *d in self.snapshot[@"devices"])if([d[@"address"] isEqual:intent[@"address"]])name=[self label:d];
- if([decision isEqual:@"already-disconnected"])[self say:[name stringByAppendingString:@" is already disconnected."] error:NO];
- else if([decision isEqual:@"already-connected"])[self say:[name stringByAppendingString:@" is already connected."] error:NO];
+ if([decision isEqual:@"already-disconnected"])[self say:[name stringByAppendingString:@" is already disconnected"] error:NO];
+ else if([decision isEqual:@"already-connected"])[self say:[name stringByAppendingString:@" is already connected"] error:NO];
  else if([decision isEqual:@"busy"])[self say:BoseBusy error:YES];
  else [self say:[NSString stringWithFormat:@"%@ not sent: the headphones aren’t reachable now",[intent[@"action"] isEqual:@"connect"]?@"Connect":@"Disconnect"] error:YES];
  [self rebuildMenu];
@@ -308,33 +314,33 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
  BOOL same=[verified isKindOfClass:[NSDictionary class]]&&[verified[@"enabled"] boolValue]==[value[@"enabled"] boolValue]&&(![value[@"enabled"] boolValue]||[verified[@"level"] isEqual:value[@"level"]]);
  if(same){self.noiseM=BoseNoiser(self.noiseM,@{@"type":@"ok"});[self rebuildMenu];[self pump];return;}
  self.noiseStart=[NSDate date];self.changes++;[self rebuildMenu];
- [self request:@"/api/override" data:@{@"action":@"noise",@"level":value[@"level"],@"enabled":value[@"enabled"]} completion:^(NSDictionary *json,NSString *error){
+ [self request:@"/api/override" data:@{@"action":@"noise",@"level":value[@"level"],@"enabled":value[@"enabled"]} deadline:BoseNoiseDeadline completion:^(NSDictionary *json,NSString *error){
   NSDictionary *state=[json[@"state"] isKindOfClass:[NSDictionary class]]?json[@"state"]:nil;
   if(state&&self.snapshot&&![state[@"devices"] count]){NSMutableDictionary *merged=[self.snapshot mutableCopy];if(state[@"noise"])merged[@"noise"]=state[@"noise"];if(state[@"battery"]&&state[@"battery"]!=[NSNull null])merged[@"battery"]=state[@"battery"];self.snapshot=merged;}
   else if(state)self.snapshot=state;
   self.changes++;BOOL ok=!error&&[json[@"ok"] boolValue]&&[json[@"verified"] boolValue];
-  if(!ok)[self say:[self failureText:json error:error] error:YES];
+  if(!ok)[self say:[self failureText:json error:error retry:NO] error:YES];
   else if(!BoseValue(self.noiseM,@"queued"))[self say:@"Noise cancellation updated" error:NO];
+  [self changeEnded:!ok state:state];
   self.noiseM=BoseNoiser(self.noiseM,@{@"type":ok?@"ok":@"fail"});
   [self rebuildMenu];
   [self pump];
-  if(!state&&!error&&![self workRunning])[self refreshMenu];
  }];
 }
 - (void)switchHere:(NSString *)replace {
  NSString *label=nil;for(NSDictionary *slot in self.busySlots)if(replace&&[slot[@"address"] isEqual:replace])label=slot[@"label"];
  NSMutableDictionary *body=[@{@"source":@"mac-menu",@"request_id":[[[NSUUID UUID].UUIDString substringToIndex:8] lowercaseString]} mutableCopy];if(replace)body[@"replace"]=replace;
  self.changing=YES;self.changes++;self.busySlots=nil;self.switchText=label?[BoseReplacing stringByReplacingOccurrencesOfString:@"{label}" withString:label]:BosePending;[self rebuildMenu];[self pump];
- [self request:@"/api/switch" data:body completion:^(NSDictionary *json,NSString *error){
+ [self request:@"/api/switch" data:body deadline:BoseChangeDeadline completion:^(NSDictionary *json,NSString *error){
   self.changing=NO;self.changes++;self.switchText=nil;
   NSDictionary *state=[json[@"state"] isKindOfClass:[NSDictionary class]]?json[@"state"]:nil;
   if(state)self.snapshot=state;
   if([json[@"ok"] boolValue]&&[json[@"verified"] boolValue])[self say:BoseOk error:NO];
   else if([json[@"busy"] boolValue]){[self say:BoseBusy error:YES];self.busySlots=[json[@"slots"] isKindOfClass:[NSArray class]]?json[@"slots"]:nil;}
-  else [self say:[self failureText:json error:error] error:YES];
+  else [self say:[self failureText:json error:error retry:YES] error:YES];
+  if(![json[@"busy"] boolValue])[self changeEnded:!([json[@"ok"] boolValue]&&[json[@"verified"] boolValue]) state:state];
   [self rebuildMenu];
   [self pump];
-  if(!state&&![json[@"busy"] boolValue]&&![self workRunning])[self refreshMenu];
  }];
 }
 - (void)useHereClicked:(NSMenuItem *)sender {[self act:@{@"action":@"here"}];}
@@ -346,14 +352,15 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
 }
 - (void)performNow:(NSDictionary *)data {
  self.changing=YES;self.changes++;self.pending=data;[self rebuildMenu];[self pump];
- [self request:@"/api/override" data:data completion:^(NSDictionary *json,NSString *error){
+ [self request:@"/api/override" data:data deadline:BoseChangeDeadline completion:^(NSDictionary *json,NSString *error){
   self.changing=NO;self.changes++;self.pending=nil;
   NSDictionary *state=[json[@"state"] isKindOfClass:[NSDictionary class]]?json[@"state"]:nil;
   if(state)self.snapshot=state;
-  if(error||![json[@"ok"] boolValue]||![json[@"verified"] boolValue])[self say:[self failureText:json error:error] error:YES];
+  BOOL failed=error||![json[@"ok"] boolValue]||![json[@"verified"] boolValue];
+  if(failed)[self say:[self failureText:json error:error retry:NO] error:YES];
+  [self changeEnded:failed state:state];
   [self rebuildMenu];
   [self pump];
-  if(!state&&!error&&![self workRunning])[self refreshMenu];
  }];
 }
 - (void)centralManagerDidUpdateState:(CBCentralManager *)central {}

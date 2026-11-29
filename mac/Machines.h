@@ -53,7 +53,7 @@ static inline NSString *BoseSchedule(BOOL change,NSDictionary *noise,NSDictionar
 // already-disconnected | already-connected | busy (both slots full, no replace: ask, never guess) | unreachable.
 static inline NSDictionary *BoseReleaseCheck(NSDictionary *intent,NSDictionary *snapshot,BOOL live){
  NSString *action=intent[@"action"];
- if([action isEqual:@"here"])return @{@"decision":@"run",@"body":intent};
+ if([action isEqual:@"here"]||[action isEqual:@"switch"])return @{@"decision":@"run",@"body":intent};
  NSDictionary *device=nil,*replaceDevice=nil;NSUInteger connected=0;NSString *replace=BoseText(intent,@"replace");
  for(NSDictionary *d in [snapshot[@"devices"] isKindOfClass:[NSArray class]]?snapshot[@"devices"]:@[]){
   if([d[@"address"] isEqual:intent[@"address"]])device=d;
@@ -66,4 +66,11 @@ static inline NSDictionary *BoseReleaseCheck(NSDictionary *intent,NSDictionary *
  BOOL keep=replaceDevice&&[replaceDevice[@"connected"] boolValue];
  if(connected>=2&&!keep)return @{@"decision":@"busy"};
  return @{@"decision":@"run",@"body":keep?@{@"action":@"connect",@"address":intent[@"address"],@"replace":replace}:@{@"action":@"connect",@"address":intent[@"address"]}};
+}
+// Whether a read must follow once the work ends. A read dropped as stale, a failed change (the menu shows the pre-change
+// state) and a change that returned no state all want one; a Refresh click wants one when it cannot read now (busy: a
+// read or work is running). A change that returned its verified state does not.
+static inline BOOL BoseRefreshWanted(NSString *event,BOOL busy){
+ if([event isEqual:@"click"])return busy;
+ return ![event isEqual:@"change-ok-with-state"];
 }

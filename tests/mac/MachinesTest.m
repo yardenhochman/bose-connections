@@ -79,21 +79,20 @@ int main(int argc,const char *argv[]){@autoreleasepool{
   m=BoseNoiser(m,@{@"type":@"ok"});eq(BoseNoiseShown(m),v5,@"late ok for 3 keeps 5 shown");eq(m[@"kind"],@"waiting",@"and it goes next");}
  // A failure reverts to the verified value, even with a newer one queued.
  eq(BoseNoiser(sendingQ,@{@"type":@"fail"}),idle,@"a failure reverts to the verified value");
- // Release check against the verified snapshot.
- {NSDictionary *two=@{@"devices":@[dev(@"AA",YES),dev(@"BB",YES),dev(@"CC",NO)]},*one=@{@"devices":@[dev(@"AA",YES),dev(@"BB",NO),dev(@"CC",NO)]};
-  NSDictionary *discB=@{@"action":@"disconnect",@"address":@"BB"},*discA=@{@"action":@"disconnect",@"address":@"AA"};
-  NSDictionary *connB=@{@"action":@"connect",@"address":@"BB"},*connC=@{@"action":@"connect",@"address":@"CC"},*connCrA=@{@"action":@"connect",@"address":@"CC",@"replace":@"AA"};
-  eq(BoseReleaseCheck(discA,one,YES)[@"decision"],@"run",@"disconnect of a connected device runs");
-  eq(BoseReleaseCheck(discB,one,YES)[@"decision"],@"already-disconnected",@"disconnect of a device no longer connected says so");
-  eq(BoseReleaseCheck(connB,two,YES)[@"decision"],@"already-connected",@"connect of a connected device says so");
-  eq(BoseReleaseCheck(connC,one,YES)[@"decision"],@"run",@"connect with a free slot runs");
-  eq(BoseReleaseCheck(connC,two,YES)[@"decision"],@"busy",@"both slots full and no replace: ask, never guess");
-  eq(BoseReleaseCheck(connCrA,two,YES),(@{@"decision":@"run",@"body":connCrA}),@"both slots full and the replace still connected: run it");
-  eq(BoseReleaseCheck(connCrA,(@{@"devices":@[dev(@"AA",NO),dev(@"BB",YES),dev(@"CC",NO)]}),YES),(@{@"decision":@"run",@"body":connC}),@"the replace disconnected meanwhile: connect without it");
-  eq(BoseReleaseCheck(connCrA,(@{@"devices":@[dev(@"AA",YES),dev(@"BB",YES),dev(@"CC",NO)]}),NO)[@"decision"],@"unreachable",@"headset out of reach: send nothing");
-  eq(BoseReleaseCheck(discA,one,NO)[@"decision"],@"unreachable",@"disconnect out of reach: send nothing");
-  eq(BoseReleaseCheck(@{@"action":@"connect",@"address":@"ZZ"},one,YES)[@"decision"],@"unreachable",@"unknown device: send nothing");
-  eq(BoseReleaseCheck(@{@"action":@"here"},one,NO)[@"decision"],@"run",@"Use on this Mac runs even when the headset is out of reach");}
+ // Release check: every row of the shared table against the snapshot built from its connected keys.
+ {NSDictionary *rc=tables[@"release_check"];
+  for(NSArray *r in rc[@"rows"]){
+   NSMutableArray *devices=[NSMutableArray new];for(NSString *k in rc[@"devices"])[devices addObject:dev(k,[r[1] containsObject:k])];
+   NSDictionary *got=BoseReleaseCheck(rc[@"intents"][r[0]],@{@"devices":devices},[r[2] boolValue]);NSString *title=[NSString stringWithFormat:@"release_check %@ connected=%@ live=%@",r[0],[r[1] componentsJoinedByString:@","],r[2]];
+   eq(got[@"decision"],r[3],title);eq(got[@"body"],BoseValue(@{@"b":r[4]},@"b"),[title stringByAppendingString:@" body"]);
+  }}
+ // A read follows the work when the menu could be showing pre-change state.
+ eq(@(BoseRefreshWanted(@"stale-read",NO)),@YES,@"a read dropped as stale is retried");
+ eq(@(BoseRefreshWanted(@"change-failed",NO)),@YES,@"a failed change re-reads");
+ eq(@(BoseRefreshWanted(@"change-ok-without-state",NO)),@YES,@"a change without a returned state re-reads");
+ eq(@(BoseRefreshWanted(@"change-ok-with-state",NO)),@NO,@"a change with its verified state needs no read");
+ eq(@(BoseRefreshWanted(@"click",YES)),@YES,@"Refresh while a read or work runs is remembered");
+ eq(@(BoseRefreshWanted(@"click",NO)),@NO,@"Refresh with nothing running reads at once");
  printf("mac machines: %d checks, %d failed\n",checks,failures);
  return failures?1:0;
 }}
