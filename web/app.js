@@ -193,6 +193,7 @@ function render(){
  const dot=$('live-dot');
  dot.className=!state.cached&&reachable?'led':'led idle';
  const count=$('slot-count');const occupied=(state.devices||[]).filter(d=>d.connected).length;
+function roleWord(role){return role==='phone'?'phone':labels[role];}
  count.hidden=!(state.cached||reachable)||!(state.devices||[]).length||unreachable();
  headerStatus(`${occupied} of 2`);
  renderBattery(state.battery);
@@ -232,7 +233,7 @@ function renderCups(reachable){
   const dev=node('div','dev');dev.append(icon(deviceIcon(d)));cup.append(dev,node('div','name',d.name));
   const role=roleOf(d.address);
   if(s.replacing)cup.append(node('div','tag',`Replacing ${nameOf(s.replacing)}`));
-  else if(role&&role===state.here){const tag=node('div','tag here');tag.append(node('i'),document.createTextNode('This '+(role==='phone'?'phone':labels[role])));cup.append(tag);}
+  else if(role&&role===state.here){const tag=node('div','tag here');tag.append(node('i'),document.createTextNode('This '+roleWord(role)));cup.append(tag);}
   else cup.append(node('div','tag',role?labels[role]:''));
   if(s.pend){
    led.className=s.pend==='queued'?'led queued':'led pending';label.textContent=pendWords(s);
@@ -268,7 +269,7 @@ function renderHere(){
  const mine=!!op?.here,waiting=queued()?.action==='here';
  b.classList.toggle('pressed',mine);b.classList.toggle('queued',waiting&&!mine);b.setAttribute('aria-busy',String(mine));
  b.textContent=mine?(op.replace?MSG.replacing.replace('{label}',op.label):MSG.pending):waiting?QUEUED_HERE:'Use here';
- b.setAttribute('aria-label',mine?b.textContent:waiting?'Cancel the queued Use here':'Use here: move the headphones to this '+(state.here==='phone'?'phone':labels[state.here]||'device'));
+ b.setAttribute('aria-label',mine?b.textContent:waiting?'Cancel the queued Use here':'Use here: move the headphones to this '+(roleWord(state.here)||'device'));
 }
 const QUEUED_HERE='Use here queued · tap to cancel';
 
@@ -470,8 +471,8 @@ async function useHereNow(replace,label,fromQueue){
  const here=hereAddress();if(!here)return;
  mutations++;uiSend({type:'start',action:'connect',address:here,replace,label,here:true});
  message(replace?MSG.replacing.replace('{label}',label):MSG.pending,'pending');render();
- const body={source:switchSource(),request_id:Math.random().toString(36).slice(2,10)};if(replace)body.replace=replace;
- let r;try{r=await switchCall(body);}catch(e){r=null;}
+ const body={source:switchSource(),request_id:rid()};if(replace)body.replace=replace;
+ const r=await switchCall(body);
  mutations++;uiSend(r&&r.busy?{type:'busy',slots:r.slots}:{type:'settled'});
  if(r&&r.ok&&r.verified){
   if(r.state)adopt(r.state);else try{adopt(await api('/api/overview'));}catch(e){}
@@ -577,7 +578,7 @@ function shownOp(){const f=ST.taps.kind==='refused'?ST.taps.fail:null;return tap
 function opRunning(){const o=tapOp()||serverOp();return !!o&&!o.result;}
 function agoText(sec){if(sec==null)return '';if(sec<3)return 'just now';if(sec<60)return `${Math.round(sec)} s ago`;if(sec<3600)return `${Math.round(sec/60)} min ago`;return 'at '+clock(Date.now()/1000-sec);}
 function secs(v){return (Math.round(v*10)/10).toFixed(1)+' s';}
-function the(role){return role===ST.here?'this '+(role==='phone'?'phone':labels[role]):role==='phone'?'the phone':'the '+(labels[role]||'device');}
+function the(role){return role===ST.here?'this '+roleWord(role):'the '+(roleWord(role)||'device');}
 const SOURCE_WORDS={desk:'the desk bar',couch:'the couch',web:'the dashboard','mac-popover':'the Mac','mac-menu':'the Mac','android-app':'the phone','android-tile':'the phone',omarchy:'the PC popup',repair:'a re-pair'};
 
 function renderState(){
@@ -587,7 +588,7 @@ function stateHeader(){
  if(!ST.snap)return;
  const s=ST.snap,h=s.headset||{},count=$('slot-count'),status=$('headset-status'),sub=count.parentElement;
  const n=(s.slots||[]).filter(x=>x.state==='connected').length,age=h.read_age==null?null:h.read_age+since();
- const via=h.via?(h.via===ST.here?'this '+(h.via==='phone'?'phone':labels[h.via]):labels[h.via]||h.via):'a controller';
+ const via=h.via?(h.via===ST.here?'this '+roleWord(h.via):labels[h.via]||h.via):'a controller';
  $('live-dot').className=ST.link==='lost'?'led checking':opRunning()?'led pending':h.reachable?'led':'led idle';
  const forms=ST.link==='lost'?[['','Reconnecting to the controller…']]
   :!h.reachable?[['','Not reachable'+(age!=null?' · last read '+agoText(age):'')],['','Not reachable']]
@@ -640,7 +641,7 @@ function renderOp(){
   if(res.ok)r.append(node('span','',`${res.text||MSG.ok} · ${secs(res.seconds||0)}`));
   else{
    // What the controller's state shows now, so the next move is obvious (the reason is on the failed step).
-   const held=(ST.snap?.slots||[]).filter(x=>x.state==='connected').map(x=>x.role===ST.here?'this '+(x.role==='phone'?'phone':labels[x.role]):x.label||x.name);
+   const held=(ST.snap?.slots||[]).filter(x=>x.state==='connected').map(x=>x.role===ST.here?'this '+roleWord(x.role):x.label||x.name);
    r.append(node('span','',failedStep?(held.length?'Still on '+held.join(' and '):'Not connected anywhere'):(res.text||MSG.errors[res.error_key]||MSG.errors.unreachable)));
    const again=node('button','btn connect','Try again');again.type='button';again.onclick=()=>startSwitch(o.target);r.append(again);
   }
@@ -679,7 +680,7 @@ function renderStateCups(){
   }
   const dev=node('div','dev');dev.append(icon(deviceIcon(d)));cup.append(dev,node('div','name',d.name||'Device'));
   if(x.replacing)cup.append(node('div','tag',`Replacing ${nameOf(x.replacing)}`));
-  else if(d.role&&d.role===ST.here){const tag=node('div','tag here');tag.append(node('i'),document.createTextNode('This '+(d.role==='phone'?'phone':labels[d.role])));cup.append(tag);}
+  else if(d.role&&d.role===ST.here){const tag=node('div','tag here');tag.append(node('i'),document.createTextNode('This '+roleWord(d.role)));cup.append(tag);}
   else cup.append(node('div','tag',d.role?labels[d.role]||'':''));
   if(pend)pendControl(cup,{...x,pend},d.name);
   else if(target){
@@ -724,7 +725,7 @@ function renderStateDevices(){
   const b=node('button','btn connect');b.type='button';
   if(role){
    // A role device is a switch target: the controller releases a slot if needed (keeping the phone) and connects it.
-   b.textContent=role===ST.here?'Use here':'Move to '+(role==='phone'?'phone':labels[role]);b.dataset.switch='true';
+   b.textContent=role===ST.here?'Use here':'Move to '+roleWord(role);b.dataset.switch='true';
    b.setAttribute('aria-label',`Move the headphones to ${the(role)}`);b.onclick=()=>startSwitch(role);
    if(waiting){b.className='btn connect queued';b.replaceChildren(node('span','ring'),node('span','','Queued · cancel'));b.setAttribute('aria-label',`Cancel the queued move to ${the(role)}`);}
   }else if(choosingHere){b.className='btn connect pressed';b.textContent='Connect';b.setAttribute('aria-pressed','true');b.setAttribute('aria-label',`Connect ${d.name}`);b.onclick=()=>cancelChoice(true);}
@@ -837,7 +838,7 @@ const ridges=(()=>{
  }
  new ResizeObserver(()=>draw()).observe(canvas);
  darkScheme.addEventListener('change',()=>draw());
- return {set,draw};
+ return {set};
 })();
 
 // ---- Mac popover: report the content height so the native popover fits it (no-op outside WKWebView) ----
@@ -877,7 +878,9 @@ $('settings-dialog').addEventListener('close',()=>reportSize());
 
 ridges.set(null);syncControls();
 (async()=>{
- try{const cached=await api('/api/cached');if(cached?.here)ST.here=cached.here;if(cached&&cached.devices&&cached.devices.length){adopt(cached);render();}}catch(e){}
+ // The cached read is only a first paint: it is dropped once any state (live or an overview) has been adopted, and it never
+ // replaces what a live snapshot said about the controller that serves this page.
+ request('/api/cached').then(c=>{const was=ST.here;setHere(c?.here,2);if(ST.snap){if(ST.here!==was){state={...state,here:ST.here};render();}return;}if(!state&&c?.devices?.length){adopt(c);render();}}).catch(()=>{});
  // The shared state machine when the controller has it; the old overview polling only on a 404 (older controller) or Android's bridge.
  if(!window.Android){try{const s=await fetchState(null,0);if(s){enterState(s);return;}}catch(e){}}
  linkSend('gone');await refresh();
