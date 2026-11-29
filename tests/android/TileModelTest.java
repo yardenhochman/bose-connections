@@ -169,6 +169,20 @@ public class TileModelTest {
    check("a late read is ignored",m.snapshot==snap,"");
    m.tileTap();f.advance(161_000);
    check("a switch that misses its deadline says so on the tile",m.pending()==null&&m.tileSubtitle().startsWith(Switcher.text("timeout")),m.tileSubtitle());}
+  // A failure shows the contract text of its error_key, not the raw error.
+  {Fake f=new Fake();cur[0]=overview(Arrays.asList(PC,PH),7,true);TileModel m=live(f,Arrays.asList(PC,PH));
+   m.disconnect(m.device(PH));
+   f.writes.poll().reply.done(o("ok",false,"error_key","unverified","error","Disconnect not verified; no further commands sent"),null);
+   check("a failed change shows the contract text",m.notice.equals(Switcher.text("unverified")),m.notice);
+   f.reads.poll();m.setNoise(3,true);
+   f.writes.poll().reply.done(o("ok",false,"error_key","unreachable","error","RFCOMM refused"),null);
+   check("a failed noise write shows the contract text",m.notice.equals(Switcher.text("unreachable")),m.notice);
+   m.tileTap();
+   f.writes.poll().reply.done(o("ok",false,"error_key","forgotten","error","raw"),null);
+   check("a failed switch shows the contract text on the tile",m.tileSubtitle().equals(Switcher.text("forgotten")+Switcher.MESSAGES.get("retry_hint")),m.tileSubtitle());
+   m.disconnect(m.device(PH));
+   f.writes.poll().reply.done(o("ok",false,"error","plain reason"),null);
+   check("a failure without a key keeps its own error",m.notice.equals("plain reason"),m.notice);}
   // A held value whose change ends with the headset out of reach is dropped, and says so.
   {Fake f=new Fake();cur[0]=overview(Arrays.asList(PC,PH),7,true);TileModel m=live(f,Arrays.asList(PC,PH));
    m.disconnect(m.device(PH));m.setNoise(2,true);

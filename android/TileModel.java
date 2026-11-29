@@ -47,6 +47,14 @@ final class TileModel {
   host.request(path,body,(json,error)->{if(over[0])return;host.cancel(timer[0]);reply.done(json,error);});
  }
 
+ /** The status text of a failed reply: the transport error, else the contract text of its error_key (like the other front
+  ends), else its own error, else fallback. */
+ static String failText(JSONObject json,String error,String fallback){
+  if(error!=null)return error;if(json==null)return "Controller unavailable";
+  String key=json.optString("error_key"),text=key.isEmpty()?null:Switcher.text(key);
+  return text!=null?text:json.optString("error",fallback);
+ }
+
  // ---- Machines ----
  void uiSend(JSONObject e){ui=Machines.interact(ui,e);}
  void noiseSend(JSONObject e){anc=Machines.noiser(anc,e);}
@@ -203,7 +211,7 @@ final class TileModel {
    if(json!=null&&json.optBoolean("ok")&&json.optBoolean("verified")){
     JSONObject state=json.optJSONObject("state");if(state!=null){snapshot=state;lastRead=host.now();}
     say(json.optString("message","Connection updated"),false);
-   }else{say(error!=null?error:json==null?"Controller unavailable":json.optString("error",json.optString("message","Change not verified; refresh before retrying")),true);refreshWanted=true;} // re-read once the queue is done
+   }else{say(failText(json,error,json==null?"":json.optString("message","Change not verified; refresh before retrying")),true);refreshWanted=true;} // re-read once the queue is done
    host.changed();drain();
   });
  }
@@ -219,7 +227,7 @@ final class TileModel {
    uiSend(busy?ev("type","busy","slots",json.optJSONArray("slots")==null?new JSONArray():json.optJSONArray("slots")):ev("type","settled"));
    if(json!=null&&json.optBoolean("ok")){JSONObject state=json.optJSONObject("state");if(state!=null&&state.has("devices")&&state.has("reachable")){snapshot=state;lastRead=host.now();}note(Switcher.MESSAGES.get("ok"),NOTE_OK_MS);}
    else if(busy){note(Switcher.MESSAGES.get("busy"),NOTE_ERROR_MS);host.openPanel();}
-   else note((json!=null?json.optString("error",Switcher.text("unreachable")):Switcher.text("unreachable"))+Switcher.MESSAGES.get("retry_hint"),NOTE_ERROR_MS);
+   else note((json!=null?failText(json,null,Switcher.text("unreachable")):Switcher.text("unreachable"))+Switcher.MESSAGES.get("retry_hint"),NOTE_ERROR_MS);
    host.changed();drain();
   });
  }
@@ -236,7 +244,7 @@ final class TileModel {
    boolean ok=json!=null&&json.optBoolean("ok")&&json.optBoolean("verified");
    if(ok)mergeNoise(json);
    noiseSend(ev("type",ok?"ok":"fail"));
-   if(!ok)say(error!=null?error:json==null?"Controller unavailable":json.optString("error","Noise cancellation not verified"),true);
+   if(!ok)say(failText(json,error,"Noise cancellation not verified"),true);
    else if(Machines.is(anc,"idle"))say(json.optString("message","Noise cancellation updated"),false);
    host.changed();drain();
   });
