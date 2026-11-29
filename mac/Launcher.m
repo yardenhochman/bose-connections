@@ -6,7 +6,7 @@ static NSString *const BoseURL=@"http://127.0.0.1:8847/",*const BosePopoverURL=@
 // Texts of tests/switch-contract.json (checked verbatim by tests/test_mac_contract.py).
 static NSString *const BosePending=@"Connecting…",*const BoseReplacing=@"Replacing {label}…",*const BoseOk=@"Playing on Bose 700",*const BoseBusy=@"Both slots busy · choose one to replace",*const BoseReplace=@"Replace {label}",*const BoseRetryHint=@" · tap to retry";
 // Texts of the input rule shared with web/app.js (docs/state-machines.md 5, 6b).
-static NSString *const BoseNoiseDropped=@"Noise change not sent: the headphones aren’t reachable now";
+static NSString *const BoseNoiseDropped=@"Noise change not sent: the headphones aren’t reachable now",*const BoseHeldChange=@"applies when the change ends",*const BoseHeldSwitch=@"applies when the switch ends";
 static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*const BoseErrTimeout=@"Took too long to switch",*const BoseErrUnverified=@"The headphones didn’t confirm the switch",*const BoseErrKeepOne=@"Can’t replace that one: keep a phone, PC or Mac connected",*const BoseErrNoAudio=@"Connected, but no sound from the headphones",*const BoseErrAudioNotMoved=@"Headphones connected, but PC audio didn’t switch",*const BoseErrForgotten=@"The headphones forgot this PC · hold their Bluetooth button until “Ready to connect”";
 @interface WeakScript : NSObject <WKScriptMessageHandler>
 @property (weak) id<WKScriptMessageHandler> target;
@@ -164,7 +164,7 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
   NSDictionary *shown=[self shownNoise];BOOL on=[shown[@"enabled"] boolValue];NSNumber *level=shown[@"level"]?:@0;
   [self.deviceMenu addItem:[NSMenuItem separatorItem]];
   NSString *kind=self.noiseM[@"kind"],*sectionTitle=@"Noise cancellation";
-  if([kind isEqual:@"held"])sectionTitle=[NSString stringWithFormat:@"%@ · applies when the %@ ends",on?[NSString stringWithFormat:@"Level %d",[level intValue]]:@"Off",self.switchText?@"switch":@"change"];
+  if([kind isEqual:@"held"])sectionTitle=[NSString stringWithFormat:@"%@ · %@",on?[NSString stringWithFormat:@"Level %d",[level intValue]]:@"Off",self.switchText?BoseHeldSwitch:BoseHeldChange];
   else if(![kind isEqual:@"idle"])sectionTitle=on?[NSString stringWithFormat:@"Setting level %d…",[level intValue]]:@"Turning off…";
   NSMenuItem *section=[self item:sectionTitle selector:NULL data:nil];section.enabled=can;
   NSMenu *levels=[NSMenu new];levels.autoenablesItems=NO;
@@ -275,8 +275,8 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
  NSDictionary *check=BoseReleaseCheck(intent,self.snapshot,[self isLive]);NSString *decision=check[@"decision"];
  if([decision isEqual:@"run"]){if([intent[@"action"] isEqual:@"here"])[self switchHere:intent[@"replace"]];else [self performNow:check[@"body"]];return;}
  NSString *name=intent[@"address"];for(NSDictionary *d in self.snapshot[@"devices"])if([d[@"address"] isEqual:intent[@"address"]])name=[self label:d];
- if([decision isEqual:@"already-disconnected"])[self say:[name stringByAppendingString:@" is already disconnected."] error:NO];
- else if([decision isEqual:@"already-connected"])[self say:[name stringByAppendingString:@" is already connected."] error:NO];
+ if([decision isEqual:@"already-disconnected"])[self say:[name stringByAppendingString:@" is already disconnected"] error:NO];
+ else if([decision isEqual:@"already-connected"])[self say:[name stringByAppendingString:@" is already connected"] error:NO];
  else if([decision isEqual:@"busy"])[self say:BoseBusy error:YES];
  else [self say:[NSString stringWithFormat:@"%@ not sent: the headphones aren’t reachable now",[intent[@"action"] isEqual:@"connect"]?@"Connect":@"Disconnect"] error:YES];
  [self rebuildMenu];
