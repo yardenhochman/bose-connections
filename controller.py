@@ -8,6 +8,8 @@ from urllib.parse import urlsplit, parse_qs
 from protocol import connection, mac_bytes, ProtocolError, ActionUnconfirmed, validate_noise
 from statemachine import Hub, Operation, STEPS, LABELS, ROLES, BluezWatcher, PactlWatcher, ReadScheduler, redact, config_roles
 ROOT=Path(__file__).resolve().parent
+GUI_PORT=8847;MESH_PORT=8848  # loopback dashboard; authenticated controller-to-controller relay
+TAILNET=ipaddress.ip_network('100.64.0.0/10')  # peers are reached and accepted only on Tailscale addresses
 TIMING=logging.getLogger('bose.timing')
 class _Redacted(logging.Filter):
     """Every bose.timing line leaves without Bluetooth addresses, whoever logs it."""
@@ -294,9 +296,9 @@ class Controller:
     def peer_call(self,peer,path,data=None,timeout=None):
         parts=urlsplit(peer['url'])
         host=ipaddress.ip_address(parts.hostname)
-        if parts.scheme!='http' or host not in ipaddress.ip_network('100.64.0.0/10'):
+        if parts.scheme!='http' or host not in TAILNET:
             raise ValueError('Peers must use Tailscale IPv4 addresses')
-        con=http.client.HTTPConnection(parts.hostname,parts.port or 8848,timeout=2)
+        con=http.client.HTTPConnection(parts.hostname,parts.port or MESH_PORT,timeout=2)
         try:
             con.connect();con.sock.settimeout(timeout or (90 if data is not None else 35))
             con.request('POST' if data is not None else 'GET',path,body=json.dumps(data) if data is not None else None,headers={'Authorization':'Bearer '+self.config['token'],'Content-Type':'application/json'})
@@ -936,9 +938,9 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self):
         if self.server.mesh:
             remote=ipaddress.ip_address(self.client_address[0])
-            if remote not in ipaddress.ip_network('100.64.0.0/10'):return False
+            if remote not in TAILNET:return False
             return hmac.compare_digest(self.headers.get('Authorization',''),'Bearer '+self.server.controller.config['token'])
-        port=self.server.server_address[1]  # 8847 in service; tests and the smoke run bind a random loopback port
+        port=self.server.server_address[1]  # GUI_PORT in service; tests and the smoke run bind a random loopback port
         hosts=(f'127.0.0.1:{port}',f'localhost:{port}')
         if self.headers.get('Host','') not in hosts:return False
         origin=self.headers.get('Origin')
@@ -1000,14 +1002,14 @@ def main():
     if args.status:print(json.dumps(ctl.local_status(),indent=2));return
     for attempt in range(6):
         try:
-            servers=[Server(('127.0.0.1',8847),ctl)];break
+            servers=[Server(('127.0.0.1',GUI_PORT),ctl)];break
         except OSError as e:
             if not os.environ.get('BOSE_PARENT_PID') or e.errno not in (48,98) or attempt==5:raise
             time.sleep(.5)
-    if config.get('mesh_bind'):servers.append(Server((config['mesh_bind'],8848),ctl,True))
+    if config.get('mesh_bind'):servers.append(Server((config['mesh_bind'],MESH_PORT),ctl,True))
     for server in servers:threading.Thread(target=server.serve_forever,daemon=True).start()
     if sys.platform.startswith('linux'):ctl.start_background()  # the PC hub: watchers and headset read cadence
-    print('Bose controller GUI: http://127.0.0.1:8847',flush=True)
+    print(f'Bose controller GUI: http://127.0.0.1:{GUI_PORT}',flush=True)
     try:
         while True:
             try:

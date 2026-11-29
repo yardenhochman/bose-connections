@@ -34,6 +34,13 @@ class SingleSources(unittest.TestCase):
         """Controller normalizes roles once (upper-case addresses); no lookups with ad-hoc defaults or case folding."""
         self.assertNotRegex(self.source('controller.py'),r"config\.get\(\s*['\"]roles")
         self.assertIs(controller.LABELS,statemachine.LABELS)
+    def test_mesh_address_rules_are_defined_once(self):
+        """The Tailscale range, the ports and the role set have one definition in Python."""
+        for name in PY:
+            text=self.source(name)
+            self.assertNotIn('100.64.0.0/10',text.replace("TAILNET=ipaddress.ip_network('100.64.0.0/10')",''),name)
+            self.assertNotRegex(text.replace('GUI_PORT=8847;MESH_PORT=8848',''),r'\b884[78]\b',name)
+            self.assertNotRegex(text,r"\('pc', ?'mac', ?'phone'\)|\['pc', ?'mac', ?'phone'\]|\{'pc', ?'phone', ?'mac'\}",name)
     def test_bluez_paths_are_built_in_one_place(self):
         self.assertEqual(len(re.findall(r"'/org/bluez/'",self.source('controller.py'))),1)
 

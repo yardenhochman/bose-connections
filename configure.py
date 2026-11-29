@@ -3,9 +3,9 @@
 import argparse,json,secrets,ipaddress
 from pathlib import Path
 from protocol import mac_bytes
-from controller import save_config
+from controller import save_config,TAILNET,MESH_PORT,ROLES
 p=argparse.ArgumentParser()
-p.add_argument('--id',choices=['pc','mac','phone'],required=True)
+p.add_argument('--id',choices=ROLES,required=True)
 p.add_argument('--name')
 p.add_argument('--headset',required=True,help='Paired NC700 Bluetooth MAC address')
 p.add_argument('--bind',help='This controller Tailscale IPv4 address; omit for local-only')
@@ -16,11 +16,11 @@ p.add_argument('--output',type=Path,default=Path.home()/'.local/state/bose-contr
 a=p.parse_args()
 def ip(value):
  address=ipaddress.ip_address(value)
- if address.version!=4 or address not in ipaddress.ip_network('100.64.0.0/10'):p.error('Use a Tailscale IPv4 address')
+ if address.version!=4 or address not in TAILNET:p.error('Use a Tailscale IPv4 address')
  return str(address)
 def pair(value):
  parts=value.split('=',1)
- if len(parts)!=2 or parts[0] not in ('pc','mac','phone'):p.error('Use ID=value with pc, mac or phone')
+ if len(parts)!=2 or parts[0] not in ROLES:p.error('Use ID=value with pc, mac or phone')
  return parts
 try:
  mac_bytes(a.headset);roles={};peers=[]
@@ -29,7 +29,7 @@ try:
  for value in a.peer:
   ident,address=pair(value)
   if ident==a.id:p.error('A peer must be another controller')
-  peers.append(dict(id=ident,name=ident.title(),url='http://'+ip(address)+':8848'))
+  peers.append(dict(id=ident,name=ident.title(),url=f'http://{ip(address)}:{MESH_PORT}'))
  token=json.loads(a.token_from.read_text())['token'] if a.token_from else secrets.token_urlsafe(32)
  if len(token)<32:p.error('Shared token must be at least 32 characters')
  if a.output.exists():p.error('Output already exists; preserve it or choose another --output')
