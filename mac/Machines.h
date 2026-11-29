@@ -53,7 +53,7 @@ static inline NSString *BoseSchedule(BOOL change,NSDictionary *noise,NSDictionar
 // already-disconnected | already-connected | busy (both slots full, no replace: ask, never guess) | unreachable.
 static inline NSDictionary *BoseReleaseCheck(NSDictionary *intent,NSDictionary *snapshot,BOOL live){
  NSString *action=intent[@"action"];
- if([action isEqual:@"here"])return @{@"decision":@"run",@"body":intent};
+ if([action isEqual:@"here"]||[action isEqual:@"switch"])return @{@"decision":@"run",@"body":intent};
  NSDictionary *device=nil,*replaceDevice=nil;NSUInteger connected=0;NSString *replace=BoseText(intent,@"replace");
  for(NSDictionary *d in [snapshot[@"devices"] isKindOfClass:[NSArray class]]?snapshot[@"devices"]:@[]){
   if([d[@"address"] isEqual:intent[@"address"]])device=d;
