@@ -14,6 +14,8 @@ FocusScope {
   property bool animate: true
   property bool showSettings: false
   property var editedRoles: ({})
+  // Leaving settings by Cancel, Escape, the Settings button or closing the popup drops a Save kept for after the work.
+  onShowSettingsChanged: if (!showSettings) model.cancelSave()
   signal closeRequested()
   signal dashboardRequested()
 
@@ -381,8 +383,23 @@ FocusScope {
               color: "transparent"
               border.width: 1.5; border.color: view.theme.accent
             }
+            // A write in flight: a pulsing dot and the level being set.
+            Rectangle {
+              id: sendingDot
+              visible: view.model.ancSending
+              anchors.verticalCenter: parent.verticalCenter
+              width: view.theme.sp(7); height: width; radius: width / 2
+              color: view.theme.accent
+              SequentialAnimation on opacity {
+                running: sendingDot.visible && view.animate
+                loops: Animation.Infinite
+                NumberAnimation { to: 0.3; duration: 500 }
+                NumberAnimation { to: 1; duration: 500 }
+              }
+            }
             Text {
               text: !view.noise ? "Unknown"
+                  : view.model.ancSending ? (view.ancOn ? "Setting level " + Math.round(view.liveLevel) + "…" : "Turning off…")
                   : view.model.ancHeld ? (view.ancOn ? "Level " + Math.round(view.liveLevel) : "Off")
                                          + (view.model.pending && !view.model.pending.here ? " · applies when the change ends" : " · applies when the switch ends")
                   : view.ancOn ? "On · level " + Math.round(view.liveLevel) + " of 10" + (view.model.ancBusy ? " · applying…" : "")
@@ -439,6 +456,10 @@ FocusScope {
         Binding on value { value: view.noise ? view.noise.level : 5; when: !slider.pressed }
         onPressedChanged: if (!pressed) view.model.setNoise(value, true)
         onMoved: if (!pressed) view.model.setNoise(value, true)
+        Connections {
+          target: view.model
+          function onNoiseRejected() { slider.value = view.noise ? view.noise.level : 5 }
+        }
         background: Item {
           x: slider.leftPadding
           y: slider.topPadding + slider.availableHeight / 2 - height / 2

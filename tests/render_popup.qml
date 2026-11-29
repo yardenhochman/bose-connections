@@ -5,7 +5,7 @@ import "../linux"
 //   QT_QPA_PLATFORM=offscreen qml6 tests/render_popup.qml -- <output folder>
 // Writes popup-<light|dark>-<scene>.png and exits. Scenes: inflight (a Disconnect in flight, a Disconnect queued, a noise
 // value held), connect (a Connect queued into the slot the Disconnect frees), here (a Use here queued behind a noise
-// write), refresh and save (Refresh and the settings Save pressed during a Disconnect: kept, drawn queued).
+// write), noise (a noise write in flight), refresh and save (Refresh and the settings Save pressed during a Disconnect: kept, drawn queued).
 Item {
   id: root
   width: 360
@@ -77,6 +77,8 @@ Item {
       scenes.push(function() { grab("connect", nextStep) })
       scenes.push(after(function() { fresh([devs.phone]); model.setNoise(3, true); model.switchHere() }))
       scenes.push(function() { grab("here", nextStep) })
+      scenes.push(after(function() { fresh([devs.pc, devs.phone]); model.setNoise(4, true) }))
+      scenes.push(function() { grab("noise", nextStep) })
       // Refresh and settings Save pressed during a change: drawn queued, sent when the change ends.
       scenes.push(after(function() { fresh([devs.pc, devs.phone]); model.disconnectDevice(model.deviceFor(devs.phone)); model.refresh() }))
       scenes.push(function() { grab("refresh", nextStep) })

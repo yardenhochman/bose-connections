@@ -15,7 +15,10 @@ QtObject {
   // Optional function(method, path, body, done(error, json)) replacing XHR
   // (used by the offscreen harness with fixtures).
   property var transport: null
-  property int requestTimeoutMs: 160000  // default deadline: outlasts the 150 s switch deadline; reads and noise use less
+  property int requestTimeoutMs: 160000  // changes and Use here: outlasts the 150 s switch deadline
+  readonly property int readTimeoutMs: 30000    // reads and the settings save
+  readonly property int noiseTimeoutMs: 20000   // a noise write
+  readonly property int noiseGapMs: 250         // writes start at least this far apart
 
   property var snapshot: ({reachable: false, cached: true, devices: [], roles: {}, controllers: []})
   property bool loaded: false
@@ -42,6 +45,7 @@ QtObject {
   readonly property var queuedIntent: queue.kind === "queued" ? queue.intent : null
   readonly property bool queuedHere: !!queuedIntent && queuedIntent.action === "here"
   readonly property bool ancHeld: anc.kind === "held"
+  readonly property bool ancSending: anc.kind === "sending"
 
   readonly property var roleNames: ({pc: "PC", mac: "Mac", phone: "Phone"})
   // Tap-to-switch texts from tests/switch-contract.json (tests/bose_model.qml keeps them equal).
@@ -94,7 +98,7 @@ QtObject {
     })
   }
 
-  signal snapshotApplied()
+  signal noiseRejected()   // a noise input that was not taken: the view puts the slider back on the verified value
 
   // ---------------------------------------------------------------- labels
   function deviceFor(address) {
@@ -161,7 +165,13 @@ QtObject {
       m.inflight = keep
     }
   }
-  function request(method, path, body, done, timeoutMs) {
+  function request(method, path, body, answered, timeoutMs) {
+    // No answer from the helper shows the helper-down view at once; any answer clears it.
+    function done(err, json) {
+      if (err && err.network) m.helperDown = true
+      else if (!err || !err.timeout) m.helperDown = false
+      answered(err, json)
+    }
     if (transport) { transport(method, path, body, done); return }
     var xhr = new XMLHttpRequest()
     var rec = {xhr: xhr, deadline: Date.now() + (timeoutMs || requestTimeoutMs), done: done, dead: false}
@@ -201,7 +211,6 @@ QtObject {
     helperDown = false
     if (ui.kind === "choosing" && (!live || connectedCount < 2)) uiSend({type: "drop-choice"})
     if (ui.kind === "offer" && connectedCount < 2) uiSend({type: "cancel"})
-    snapshotApplied()
   }
   // Noise read-backs can carry an empty device list when the controller has no
   // earlier overview: merge noise/battery, and devices only when present.
@@ -222,11 +231,11 @@ QtObject {
   function loadCached(thenRefresh) {
     var gen = changes
     request("GET", "/api/cached", null, function(err, json) {
-      if (err) { if (err.network) { m.helperDown = true; m.loaded = true } }
+      if (err) { if (err.network) m.loaded = true }
       else if (gen !== m.changes) {}
       else if (!m.loaded || m.snapshot.cached || (json.observed || 0) > (m.snapshot.observed || 0)) m.applySnapshot(json)
       if (thenRefresh) m.refresh()
-    }, 30000)
+    }, readTimeoutMs)
   }
   // Refresh while work runs is not sent then (it would read a half-made change): it shows at once and runs when the
   // work ends (drain).
@@ -239,13 +248,12 @@ QtObject {
     request("GET", "/api/overview", null, function(err, json) {
       m.loading = false
       if (err) {
-        if (err.network) m.helperDown = true
         m.loaded = true
         m.notice = {tone: "error", text: err.message + (err.network ? " Start the Bose Connections helper, then refresh." : "")}
         return
       }
       if (gen === m.changes) m.applySnapshot(json)
-    }, 30000)
+    }, readTimeoutMs)
   }
   function opened() {
     notice = null
@@ -358,22 +366,37 @@ QtObject {
     runIntent(intent, false)
   }
   function cancelQueued() { queueSend({type: "cancel"}) }
+  // Cancel or close in settings: a Save kept for after the work is dropped, never sent later.
+  function cancelSave() { rolesWanted = null }
+  // The release check (docs/state-machines.md 6b; tests/machine-tables.json release_check), pure: what a released intent
+  // does against the verified devices. Returns {decision, body}; body is the request to send for "run", else null.
+  readonly property var releaseTexts: ({
+    "already-connected": "{name} is already connected", "already-disconnected": "{name} is already disconnected",
+    unreachable: "{verb} not sent: the headphones aren’t reachable now"
+  })
+  function releaseCheck(i, devs, live) {
+    if (i.action === "here" || i.action === "switch") return {decision: "run", body: i.action === "here" ? {action: "here"} : {action: "switch", target: i.target}}
+    function find(a) { for (var k = 0; k < devs.length; k++) if (devs[k].address === a) return devs[k]; return null }
+    var d = find(i.address)
+    if (!d || !live) return {decision: "unreachable", body: null}
+    if (i.action === "disconnect") return d.connected ? {decision: "run", body: {action: "disconnect", address: d.address}} : {decision: "already-disconnected", body: null}
+    if (d.connected) return {decision: "already-connected", body: null}
+    var rep = i.replace ? find(i.replace) : null
+    if (rep && !rep.connected) rep = null
+    if (devs.filter(function(x) { return x.connected }).length >= 2 && !rep) return {decision: "busy", body: null}   // the slots filled meanwhile: ask, never guess
+    return {decision: "run", body: rep ? {action: "connect", address: d.address, replace: rep.address} : {action: "connect", address: d.address}}
+  }
   // A released intent is checked against the verified state first: the slots may have changed while it waited.
   function runIntent(i, fromQueue) {
-    if (i.action === "here") { switchHereNow(i.replace || "", i.replaceName || ""); return }
+    var r = releaseCheck(i, devices, live)
     var d = deviceFor(i.address)
-    if (!d || !live) { if (fromQueue) notice = {tone: "error", text: (i.action === "connect" ? "Connect" : "Disconnect") + " not sent: the headphones aren’t reachable now"}; return }
-    if (i.action === "disconnect") {
-      if (!d.connected) { notice = {tone: "ok", text: nameOf(d) + " is already disconnected"}; return }
-      mutate({action: "disconnect", address: d.address}, {action: "disconnect", address: d.address, name: nameOf(d)})
-      return
-    }
-    if (d.connected) { notice = {tone: "ok", text: nameOf(d) + " is already connected"}; return }
-    var rep = i.replace && deviceFor(i.replace) && deviceFor(i.replace).connected ? deviceFor(i.replace) : null
-    if (connectedCount >= 2 && !rep) { uiSend({type: "pick", address: d.address}); return }   // the slots filled meanwhile: ask, never guess
-    if (rep) mutate({action: "connect", address: d.address, replace: rep.address},
-                    {action: "connect", address: d.address, name: nameOf(d), replace: rep.address, replaceName: nameOf(rep)})
-    else mutate({action: "connect", address: d.address}, {action: "connect", address: d.address, name: nameOf(d)})
+    var text = function(k) { return releaseTexts[k].replace("{name}", nameOf(d)).replace("{verb}", i.action === "connect" ? "Connect" : "Disconnect") }
+    if (r.decision === "unreachable") { if (fromQueue) notice = {tone: "error", text: text("unreachable")}; return }
+    if (r.decision === "already-connected" || r.decision === "already-disconnected") { notice = {tone: "ok", text: text(r.decision)}; return }
+    if (r.decision === "busy") { uiSend({type: "pick", address: d.address}); return }
+    if (r.body.action === "here") { switchHereNow(i.replace || "", i.replaceName || ""); return }
+    var rep = r.body.replace ? deviceFor(r.body.replace) : null
+    mutate(r.body, {action: r.body.action, address: d.address, name: nameOf(d), replace: r.body.replace, replaceName: nameOf(rep)})
   }
   function connectDevice(d) {
     if (!canMutate || !d) return
@@ -443,7 +466,7 @@ QtObject {
         m.notice = {tone: "error", text: m.errorText(err, json && json.error_key ? json : null) + m.messages.retry_hint}
       }
       m.drain()
-    }, 160000)
+    })
   }
   function mutate(body, p) {
     changes++
@@ -472,24 +495,24 @@ QtObject {
         if (!err2) m.applySnapshot(json2)
         done(err2 ? {tone: "error", text: "Change confirmed, but the new state could not be read. Refresh."}
                   : {tone: "ok", text: m.successText(p)})
-      }, 30000)
-    }, 160000)
+      }, readTimeoutMs)
+    })
   }
 
-  // Noise: at most one write in flight plus one newest value, writes start at least 250 ms apart, intermediate values
+  // Noise: at most one write in flight plus one newest value, writes start at least noiseGapMs apart, intermediate values
   // are dropped. During a connection change the value is held and sent when the change ends; if the headset is out of
   // reach then, it is dropped and the notice says so. Never dropped silently.
   property Timer ancGap: Timer { onTriggered: m.drain() }
   function setNoise(level, enabled) {
     if (!snapshot.noise) return
-    if (!canNoise) { notice = {tone: "error", text: droppedNoiseText}; return }
+    if (!canNoise) { notice = {tone: "error", text: droppedNoiseText}; noiseRejected(); return }
     notice = null
     noiseSend({type: "input", value: {level: Math.max(0, Math.min(10, Math.round(level))), enabled: !!enabled}})
     drain()
   }
   function pumpNoise() {
     if (anc.kind !== "waiting" || changeRunning) return
-    var wait = 250 - (Date.now() - ancLastStart)
+    var wait = noiseGapMs - (Date.now() - ancLastStart)
     if (wait > 0) { ancGap.interval = wait; ancGap.restart(); return }
     var q = anc.queued
     var c = snapshot.noise
@@ -498,17 +521,15 @@ QtObject {
     ancLastStart = Date.now()
     request("POST", "/api/override", {action: "noise", level: q.level, enabled: q.enabled}, function(err, json) {
       var ok = !err && json && json.ok !== false && json.verified
-      if (ok) {
-        if (json.state) m.mergeNoiseState(json.state)
-        else m.mergeNoiseState({noise: {level: q.level, enabled: q.enabled}})
-      }
+      if (json && json.state) m.mergeNoiseState(json.state)   // adopted even when unverified: what the headset reports
+      else if (ok) m.mergeNoiseState({noise: {level: q.level, enabled: q.enabled}})
       m.noiseSend({type: ok ? "ok" : "fail"})
       if (m.anc.kind === "idle" || !ok) {
         m.notice = ok ? {tone: "ok", text: "Noise cancellation updated"}
-                      : {tone: "error", text: err ? err.message : String((json && (json.error || json.message)) || "Noise change not verified.")}
+                      : {tone: "error", text: err || (json && (json.error || json.message)) ? m.errorText(err, json) : "Noise change not verified."}
       }
       m.drain()
-    }, 20000)
+    }, noiseTimeoutMs)
   }
 
   // ------------------------------------------------------------- settings
@@ -524,6 +545,6 @@ QtObject {
       if (done) done()
       m.refresh()
       m.drain()
-    }, 30000)
+    }, readTimeoutMs)
   }
 }
