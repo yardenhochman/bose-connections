@@ -101,6 +101,43 @@ function overlaySlots(slots,flight,queued){
  }
  return out;
 }
+// 7. Roles save (Save devices in the settings dialog): idle | wanted{roles} (pressed while other work runs: sent when it
+// ends) | sending{roles} (POST /api/roles in flight). A second press changes nothing; closing the dialog drops a wanted save.
+function rolesSaver(s,e){
+ switch(e.type){
+  case 'save':return s.kind==='idle'?{kind:'wanted',roles:e.roles}:s;
+  case 'send':return s.kind==='wanted'?{kind:'sending',roles:s.roles}:s;
+  case 'done':case 'fail':return s.kind==='sending'?IDLE:s;
+  case 'drop':return s.kind==='wanted'?IDLE:s;
+ }
+ return s;
+}
+// The release check (docs/state-machines.md 6b): a released intent against the verified devices [{address,connected}].
+// Returns {decision: run | already-connected | already-disconnected | busy | unreachable, body}; body is the request to send
+// (only for run). A switch or Use here always runs: the controller reads the headset itself first.
+function releaseCheck(i,devices,live){
+ if(i.action==='switch')return {decision:'run',body:{action:'switch',target:i.target,...(i.replace?{replace:i.replace}:{})}};
+ if(i.action==='here')return {decision:'run',body:{action:'here',...(i.replace?{replace:i.replace}:{})}};
+ const d=devices.find(x=>x.address===i.address);
+ if(!d||!live)return {decision:'unreachable',body:null};
+ if(i.action==='disconnect')return d.connected?{decision:'run',body:{action:'disconnect',address:i.address}}:{decision:'already-disconnected',body:null};
+ if(d.connected)return {decision:'already-connected',body:null};
+ const replace=i.replace&&devices.find(x=>x.address===i.replace)?.connected?i.replace:null;
+ if(devices.filter(x=>x.connected).length>=2&&!replace)return {decision:'busy',body:null};
+ return {decision:'run',body:{action:'connect',address:i.address,...(replace?{replace}:{})}};
+}
+// Status line for a release decision (tests/machine-tables.json release_check.texts); no trailing period.
+function releaseText(decision,name,action){
+ return decision==='already-connected'?`${name} is already connected`:decision==='already-disconnected'?`${name} is already disconnected`
+  :`${action==='connect'?'Connect':'Disconnect'} not sent: the headphones aren’t reachable now`;
+}
+// Each connected device keeps the cup (slot index) it already occupied: a pure function of the order and the devices.
+function settleSlots(order,devices){
+ const connected=(devices||[]).filter(d=>d.connected).map(d=>d.address);
+ const next=order.map(a=>connected.includes(a)?a:null);
+ for(const a of connected)if(!next.includes(a)){const i=next.indexOf(null);if(i>=0)next[i]=a;}
+ return next;
+}
 // ---- machines:end ----
 const $=id=>document.getElementById(id);
 const labels={pc:'PC',phone:'Phone',mac:'Mac'};
@@ -159,14 +196,8 @@ function stamp(epoch){const d=new Date(epoch*1000);return d.toDateString()===new
 function clock(epoch){return new Date(epoch*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});}
 function ago(){const t=state?.observed?state.observed*1000:receivedAt;const s=Math.max(0,(Date.now()-t)/1000);if(s<60)return 'just now';const m=Math.round(s/60);return m<60?`${m} min ago`:`at ${clock(t/1000)}`;}
 
-// ---- Slots: keep each connected device in the cup it already occupied ----
-function settledSlots(){
- const connected=(state?.devices||[]).filter(d=>d.connected).map(d=>d.address);
- const next=slotOrder.map(a=>connected.includes(a)?a:null);
- for(const a of connected)if(!next.includes(a)){const i=next.indexOf(null);if(i>=0)next[i]=a;}
- slotOrder=next;return next.slice();
-}
-function slotView(){return overlaySlots(settledSlots().map(a=>({address:a,st:a?'connected':'free'})),mut(),queued());}
+// ---- Slots: each connected device keeps the cup it occupied (slotOrder is settled when a state is adopted, never in render) ----
+function slotView(){return overlaySlots(slotOrder.map(a=>({address:a,st:a?'connected':'free'})),mut(),queued());}
 // Words for a slot drawn as an intended result: in flight (sent, waiting for the headset) or queued (not sent yet).
 function pendWords(s){
  if(s.pend==='queued')return s.st==='disconnecting'?'Disconnects next':s.here?'Moves here next':'Connects next';
@@ -386,7 +417,7 @@ function pumpNoise(){
 }
 
 // ---- Connections ----
-function adopt(next){if(stateMode()){const m={};if(next&&'noise' in next)m.noise=next.noise;if(next?.battery!=null)m.battery=next.battery;state={...state,...m};return;}state=next;receivedAt=Date.now();}
+function adopt(next){if(stateMode()){const m={};if(next&&'noise' in next)m.noise=next.noise;if(next?.battery!=null)m.battery=next.battery;state={...state,...m};return;}state=next;slotOrder=settleSlots(slotOrder,next?.devices);receivedAt=Date.now();}
 // A noise response may carry an empty device list (Android without an earlier overview): merge only what it verified.
 function adoptNoise(next){
  if(Array.isArray(next.devices)&&next.devices.length||stateMode())return adopt(next);
