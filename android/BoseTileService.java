@@ -268,7 +268,7 @@ public class BoseTileService extends TileService {
    caption.setText(s);
    String k=Machines.kind(model.anc),value=on?"Level "+level:"Off";
    // Held behind a change (hollow), being sent (pending), or the verified value.
-   String state=k.equals("held")?value+" · applies when the "+(model.switching()?"switch":"change")+" ends"
+   String state=k.equals("held")?value+" · "+(model.switching()?"applies when the switch ends":"applies when the change ends")
     :!k.equals("idle")?(on?"Setting level "+level+"…":"Turning off…")
     :!on?"Off · outside sound passes through":"On · level "+level+" of 10";
    ncSub.setText(state);
