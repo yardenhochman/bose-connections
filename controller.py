@@ -9,6 +9,7 @@ from protocol import connection, mac_bytes, ProtocolError, ActionUnconfirmed, va
 from statemachine import Hub, Operation, STEPS, LABELS, ROLES, BluezWatcher, PactlWatcher, ReadScheduler, redact, config_roles
 ROOT=Path(__file__).resolve().parent
 GUI_PORT=8847;MESH_PORT=8848  # loopback dashboard; authenticated controller-to-controller relay
+RFCOMM_CHANNEL=8  # the NC700's control channel (README); a config's `channel` overrides it
 TAILNET=ipaddress.ip_network('100.64.0.0/10')  # peers are reached and accepted only on Tailscale addresses
 TIMING=logging.getLogger('bose.timing')
 class _Redacted(logging.Filter):
@@ -229,7 +230,7 @@ def main_thread_on_mac(method):
 class Controller:
     def __init__(self,config,config_path=None):
         config['roles']=config_roles(config)  # one spelling of every address: upper-case, as the headset reports them
-        self.config=config;self.config_path=config_path;self.lock=threading.Lock();self.channel=config.get('channel',2)
+        self.config=config;self.config_path=config_path;self.lock=threading.Lock();self.channel=config.get('channel',RFCOMM_CHANNEL)
         self.cache={};self.last_error=None
         self.discovery_lock=threading.Lock();self.discovery_timer=None;self.discovery_restore=None
         self.status_pool=concurrent.futures.ThreadPoolExecutor(max_workers=4)
