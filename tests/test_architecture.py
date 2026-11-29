@@ -37,6 +37,13 @@ class SingleSources(unittest.TestCase):
     def test_bluez_paths_are_built_in_one_place(self):
         self.assertEqual(len(re.findall(r"'/org/bluez/'",self.source('controller.py'))),1)
 
+class ErrorKeys(unittest.TestCase):
+    def test_own_refusals_carry_their_key(self):
+        """A refusal raised here names its contract key; error_key's word matching is only for text from elsewhere."""
+        for e,key in ((controller.Refused('busy','x'),'busy'),(controller.Refused('keep_one','x'),'keep_one'),(controller.SwitchError('timeout','x'),'timeout')):
+            self.assertEqual(controller.error_key(e),key)
+        self.assertNotRegex((ROOT/'controller.py').read_text(),r"raise ValueError\('(Both slots|Keep one|This controller is providing|No controller can)")
+
 class FrontEndWords(unittest.TestCase):
     """machine-tables.json texts and release_check texts: one wording in every front end."""
     FRONTS={'dashboard':['web/app.js'],'popup':['linux/*.qml'],'android':['android/*.java'],'mac':['mac/*.m','mac/*.h']}

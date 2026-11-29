@@ -42,12 +42,15 @@ class NotLinked(ProtocolError):
 class SwitchError(Exception):
     """A switch failure with its contract error key; the message is the raw reason for the log."""
     def __init__(self,key,detail):super().__init__(detail);self.key=key
+class Refused(ValueError):
+    """A change this controller refuses before sending anything (a 400), with its contract error key."""
+    def __init__(self,key,detail):super().__init__(detail);self.key=key
 class ReplyError(Exception):
     """A refused request whose JSON reply is already in contract shape."""
     def __init__(self,reply):super().__init__(reply.get('detail',''));self.reply=reply
 def error_key(error):
-    """Contract error key for a raw controller reason."""
-    if isinstance(error,SwitchError):return error.key
+    """Contract error key of a failure. Own failures carry it; text from peers and older builds is matched by its words."""
+    if isinstance(error,(SwitchError,Refused)):return error.key
     if isinstance(error,HeadsetUnreachable):return 'unreachable'
     text=str(error).lower()
     if 'both slots' in text:return 'busy'
@@ -485,14 +488,14 @@ class Controller:
                     if action=='disconnect' and target not in connected:
                         info['outcome']='already';return dict(ok=True,verified=True,state=self.full_state(before),message='Already disconnected')
                     if action=='connect' and len(connected)>=2 and not replace:
-                        raise ValueError('Both slots are occupied. Choose which device to replace.')
+                        raise Refused('busy','Both slots are occupied. Choose which device to replace.')
                     interim=None
                     if disconnect:
                         if disconnect not in connected:raise ValueError('The device to disconnect is no longer connected; refresh')
                         if not ((connected-{disconnect})&anchors):
-                            raise ValueError('Keep one phone, PC or Mac connected so control stays available. Replace the other device first.')
+                            raise Refused('keep_one','Keep one phone, PC or Mac connected so control stays available. Replace the other device first.')
                         if disconnect in current:
-                            raise ValueError('This controller is providing access. Use another connected controller to disconnect it.')
+                            raise Refused('keep_one','This controller is providing access. Use another connected controller to disconnect it.')
                         sent=time.monotonic()
                         with self.timed(timing,'command'):
                             try:client.action('disconnect',disconnect)
@@ -547,7 +550,7 @@ class Controller:
         eligible=[s for s in overview['controllers'] if s.get('reachable')]
         # Prefer a controller that is not the one being disconnected.
         eligible=[s for s in eligible if not any(d.get('current') and d['address']==disconnect for d in s.get('devices',[]))]
-        if not eligible:raise ValueError('No controller can perform this change while retaining access. Refresh or connect a controller manually.')
+        if not eligible:raise Refused('keep_one','No controller can perform this change while retaining access. Refresh or connect a controller manually.')
         if data.get('action')=='connect':
             target=data.get('address','').upper()
             if target==overview['roles'].get(self.config['id']):self.prepare_connect(data)
