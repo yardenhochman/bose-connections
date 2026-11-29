@@ -543,7 +543,9 @@ async function refresh(deferred){
 // ST.snap is the controller's last snapshot; ST.taps holds a tap whose POST has not answered yet (shown at once) or one
 // the controller never took (network). Nothing here infers a connection state of its own.
 // ST.link: the link machine (linker); ST.taps: the tap machine (tapper). Each is written only through its function.
-const ST={link:'boot',snap:null,at:0,offset:0,seq:null,boot:null,taps:IDLE,here:null}; // boot: the controller run that seq counts in
+const ST={link:'boot',snap:null,at:0,offset:0,seq:null,boot:null,taps:IDLE,here:null,hereRank:0}; // boot: the controller run that seq counts in
+// Which controller serves this page: a live snapshot's own answer (3) beats the cached read (2), which beats a guess (1).
+function setHere(h,rank){if(h&&rank>=ST.hereRank){ST.here=h;ST.hereRank=rank;}}
 function linkSend(e){ST.link=linker(ST.link,e);}
 function tapSend(e){ST.taps=tapper(ST.taps,e);}
 const STEP={reading:'Checking the headphones'}; // first step shown before the controller answers (contract steps.reading)
@@ -572,7 +574,7 @@ async function follow(){
 }
 function applySnap(s){
  ST.snap=s;ST.seq=s.seq;ST.boot=s.boot||null;ST.at=Date.now()/1000;ST.offset=(s.now||ST.at)-ST.at;
- if(!ST.here)ST.here=s.here||s.headset?.controllers?.[0]?.id||'pc';
+ setHere(s.here,3);setHere(s.headset?.controllers?.[0]?.id||'pc',1);
  if(s.operation)tapSend({type:'operation'});
  const prev=state;state=overviewFrom(s);
  if(prev&&noiseShown(anc.m))state.noise=prev.noise; // an ANC write in flight keeps its own pending value
