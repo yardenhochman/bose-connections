@@ -41,7 +41,7 @@ public class BoseTileService extends TileService {
   public void changed(){if(panel!=null)panel.render();updateTile();}
   public void openPanel(){BoseTileService.this.openPanel();}
  });
- Dialog dialog;Panel panel;int generation=0;
+ Dialog dialog;Panel panel;
 
  int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
  int color(int id){return getColor(id);}
@@ -133,12 +133,12 @@ public class BoseTileService extends TileService {
  // ---- Panel ----
  void openPanel(){
   if(dialog!=null&&dialog.isShowing())return;
-  generation++;model.say("",false);model.uiSend(Machines.o("type","drop-choice"));
+  model.say("",false);model.uiSend(Machines.o("type","drop-choice"));
   // With work in progress the model's snapshot is the base its pending layer is drawn over: keep it.
   if(!model.workRunning()&&model.queued()==null&&!model.live())try{model.snapshot=Core.dispatch(this,"/api/cached",null,false);}catch(Exception e){model.snapshot=new JSONObject();}
   buildDialog();
   // The shade may already be closing; the window token is then gone and the panel simply does not open.
-  try{showDialog(dialog);}catch(WindowManager.BadTokenException e){dialog=null;panel=null;generation++;updateTile();return;}
+  try{showDialog(dialog);}catch(WindowManager.BadTokenException e){dialog=null;panel=null;updateTile();return;}
   sizeWindow();model.refresh();
  }
  boolean night(){return (getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;}
@@ -146,7 +146,7 @@ public class BoseTileService extends TileService {
   dialog=new Dialog(this,night()?android.R.style.Theme_DeviceDefault_Dialog_NoActionBar:android.R.style.Theme_DeviceDefault_Light_Dialog_NoActionBar);
   panel=new Panel();dialog.setContentView(panel.root);
   final Dialog own=dialog;
-  dialog.setOnDismissListener(d->{if(dialog==own){dialog=null;panel=null;generation++;model.uiSend(Machines.o("type","cancel"));updateTile();}});
+  dialog.setOnDismissListener(d->{if(dialog==own){dialog=null;panel=null;model.uiSend(Machines.o("type","cancel"));updateTile();}});
   panel.render();
  }
  void sizeWindow(){
@@ -499,5 +499,5 @@ public class BoseTileService extends TileService {
   }
  }
 
- public void onDestroy(){generation++;if(dialog!=null)dialog.dismiss();work.shutdown();reads.shutdown();super.onDestroy();}
+ public void onDestroy(){if(dialog!=null)dialog.dismiss();work.shutdown();reads.shutdown();super.onDestroy();}
 }
