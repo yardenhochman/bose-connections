@@ -142,6 +142,47 @@ public class TileModelTest {
    check("refresh during a change: wanted, not sent",m.refreshWanted&&f.reads.isEmpty(),f.sent.toString());
    answer(f);
    check("one read once the change ends",f.reads.size()==1&&!m.refreshWanted,f.sent.toString());}
+  // A deferred read is not lost when a change fails during a read in flight.
+  {Fake f=new Fake();cur[0]=overview(Arrays.asList(PC,PH),7,true);TileModel m=live(f,Arrays.asList(PC,PH));
+   m.refresh();m.disconnect(m.device(PH));
+   f.writes.poll().reply.done(o("ok",false,"error_key","keep_one","error","x"),null);
+   check("a failed change during a read wants one more read",m.refreshWanted&&f.reads.size()==1,f.sent.toString());
+   f.reads.poll().reply.done(overview(Arrays.asList(PC,PH),7,true),null);
+   check("the read that ends then sends the deferred read",f.reads.size()==1&&!m.refreshWanted&&m.reading,f.sent.toString());}
+  // Every request has a deadline in the model: changes 160 s, noise 20 s, reads 30 s; a late answer is ignored.
+  {Fake f=new Fake();cur[0]=overview(Arrays.asList(PC,PH),7,true);TileModel m=live(f,Arrays.asList(PC,PH));
+   m.disconnect(m.device(PH));f.advance(159_000);
+   check("a change within 160 s keeps running",m.pending()!=null,"");
+   f.advance(2_000);
+   check("a change that misses 160 s fails with the timeout text and says so",m.pending()==null&&m.noticeError&&m.notice.equals(Switcher.text("timeout"))&&m.device(PH).optBoolean("connected"),m.notice);
+   check("and re-reads once",f.reads.size()==1,f.sent.toString());
+   JSONObject before=m.snapshot;answer(f);
+   check("its late answer is ignored",m.snapshot==before&&m.notice.equals(Switcher.text("timeout")),m.notice);
+   f.reads.poll().reply.done(cur[0],null);
+   m.setNoise(2,true);f.advance(19_000);
+   check("noise within 20 s keeps sending",Machines.is(m.anc,"sending"),Machines.kind(m.anc));
+   f.advance(2_000);
+   check("noise that misses 20 s fails and reverts",Machines.is(m.anc,"idle")&&m.noticeError&&m.notice.equals("Controller timed out"),m.notice);
+   m.refresh();f.advance(31_000);
+   check("a read that misses 30 s ends and says so",!m.reading&&m.notice.equals("Controller timed out"),m.notice);
+   JSONObject snap=m.snapshot;f.reads.poll().reply.done(overview(Arrays.asList(PC),7,true),null);
+   check("a late read is ignored",m.snapshot==snap,"");
+   m.tileTap();f.advance(161_000);
+   check("a switch that misses its deadline says so on the tile",m.pending()==null&&m.tileSubtitle().startsWith(Switcher.text("timeout")),m.tileSubtitle());}
+  // A failure shows the contract text of its error_key, not the raw error.
+  {Fake f=new Fake();cur[0]=overview(Arrays.asList(PC,PH),7,true);TileModel m=live(f,Arrays.asList(PC,PH));
+   m.disconnect(m.device(PH));
+   f.writes.poll().reply.done(o("ok",false,"error_key","unverified","error","Disconnect not verified; no further commands sent"),null);
+   check("a failed change shows the contract text",m.notice.equals(Switcher.text("unverified")),m.notice);
+   f.reads.poll();m.setNoise(3,true);
+   f.writes.poll().reply.done(o("ok",false,"error_key","unreachable","error","RFCOMM refused"),null);
+   check("a failed noise write shows the contract text",m.notice.equals(Switcher.text("unreachable")),m.notice);
+   m.tileTap();
+   f.writes.poll().reply.done(o("ok",false,"error_key","forgotten","error","raw"),null);
+   check("a failed switch shows the contract text on the tile",m.tileSubtitle().equals(Switcher.text("forgotten")+Switcher.MESSAGES.get("retry_hint")),m.tileSubtitle());
+   m.disconnect(m.device(PH));
+   f.writes.poll().reply.done(o("ok",false,"error","plain reason"),null);
+   check("a failure without a key keeps its own error",m.notice.equals("plain reason"),m.notice);}
   // A held value whose change ends with the headset out of reach is dropped, and says so.
   {Fake f=new Fake();cur[0]=overview(Arrays.asList(PC,PH),7,true);TileModel m=live(f,Arrays.asList(PC,PH));
    m.disconnect(m.device(PH));m.setNoise(2,true);

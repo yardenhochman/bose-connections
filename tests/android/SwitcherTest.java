@@ -37,8 +37,12 @@ public class SwitcherTest {
  static String address(String role,String here,List<String> others){return role.equals("here")?ADDR.get(here):role.equals("other1")?ADDR.get(others.get(0)):ADDR.get(others.get(1));}
  static String roleOf(String addr){for(Map.Entry<String,String> e:ADDR.entrySet())if(e.getValue().equals(addr))return e.getKey();return "?";}
  public static void main(String[] args)throws Exception{
-  Map<String,String> contract=new LinkedHashMap<>();List<String[]> scenarios=new ArrayList<>();
-  for(String line:Files.readAllLines(Paths.get(args[0]))){String[] f=line.split("\t",-1);if(f[0].equals("msg"))contract.put(f[1],f[2]);else scenarios.add(f);}
+  Map<String,String> contract=new LinkedHashMap<>();List<String[]> scenarios=new ArrayList<>();Map<String,String> rules=new HashMap<>();
+  for(String line:Files.readAllLines(Paths.get(args[0]))){String[] f=line.split("\t",-1);if(f[0].equals("msg"))contract.put(f[1],f[2]);else if(f[0].equals("scn"))scenarios.add(f);else rules.put(f[0],f[1]);}
+  check("sources_equal_contract",String.join(",",Switcher.SOURCES).equals(rules.get("sources")),Switcher.SOURCES+" != "+rules.get("sources"));
+  StringBuilder labels=new StringBuilder();for(String k:new TreeSet<>(Switcher.LABELS.keySet()))labels.append(labels.length()>0?",":"").append(k).append('=').append(Switcher.LABELS.get(k));
+  check("labels_equal_contract",labels.toString().equals(rules.get("labels")),labels+" != "+rules.get("labels"));
+  check("deadline_equals_contract",String.valueOf(Switcher.DEADLINE_MS/1000).equals(rules.get("deadline_seconds")),Switcher.DEADLINE_MS+" ms != "+rules.get("deadline_seconds")+" s");
   check("messages_equal_contract",contract.equals(Switcher.MESSAGES),contract+" != "+Switcher.MESSAGES);
   String here="phone";List<String> others=new ArrayList<>(Arrays.asList("mac","pc"));
   for(String[] f:scenarios){
