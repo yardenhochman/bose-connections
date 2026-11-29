@@ -257,6 +257,15 @@ class SpeedTests(unittest.TestCase):
    r=c.override(dict(action='noise',level=2,enabled=True))
   ov.assert_called_once();call.assert_called_once();self.assertFalse(c.ident_ok)
   self.assertEqual(r['state']['noise'],dict(level=2,enabled=True))
+ def test_a_failed_local_noise_write_routes_the_next_one_through_a_peer_at_once(self):
+  # The fast path's "this controller reaches the headset" (cache, last_error) must end with the link, as Android's LOCAL_OK.
+  c=self.ctl(True);c.cache=state([device(PC,True,True)]);opens=[]
+  @contextmanager
+  def broken(*a):opens.append(a);raise OSError('no route');yield
+  view=dict(roles={},controllers=[dict(controller='phone',reachable=True,devices=[device(PHONE,True,True)])],devices=[],battery=1)
+  with patch('controller.connection',broken),patch.object(c,'overview',return_value=view),patch.object(c,'peer_call',return_value=dict(ok=True,verified=True,noise=dict(level=2,enabled=True))):
+   c.override(dict(action='noise',level=2,enabled=True));c.override(dict(action='noise',level=3,enabled=True))
+  self.assertEqual(len(opens),1,'the second write must not try the dead local link first')
  def test_noise_reply_uses_fresh_device_read_and_snapshot(self):
   c=self.ctl();c.cache=state([device(PC,True,True),device(TV,True)])
   class NoiseClient(Fake):

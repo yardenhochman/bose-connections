@@ -541,7 +541,8 @@ class Controller:
         if data.get('action')=='noise' and self.cache and self.last_error is None:
             # This controller already talks to the headset: no overview needed.
             try:return self.local_action(data,0.0,'skipped')
-            except HeadsetUnreachable:self.last_overview=None  # a cached prelude would pick this failed controller again
+            except HeadsetUnreachable as e:
+                self.last_overview=None;self.last_error=str(e)  # neither a cached prelude nor the next write picks this link again
         disconnect=data.get('replace') if data.get('action')=='connect' else data.get('address')
         overview,mode=self.prelude_overview(disconnect,budget)
         prelude=time.monotonic()-start
