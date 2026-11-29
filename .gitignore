@@ -1,7 +1,6 @@
 __pycache__/
 *.pyc
 .venv/
-node_modules/
 dist/
 artifacts/
 .env
@@ -14,3 +13,4 @@ snapshot.json
 signing-password
 .impeccable/*
 !.impeccable/surfaces/
+node_modules

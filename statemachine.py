@@ -19,7 +19,15 @@ READ_ACTIVE=20.0   # headset read cadence while a client long-polled in the last
 READ_IDLE=120.0
 CLIENT_ACTIVE=60.0
 MAC_TEXT=re.compile(r'(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b')
-LABELS={'phone':'Phone','mac':'Mac','pc':'PC'}
+LABELS={'phone':'Phone','mac':'Mac','pc':'PC'}  # role -> label; the role set (tests/switch-contract.json "labels")
+ROLES=tuple(LABELS)
+
+def redact(text):
+    """Bluetooth addresses out of anything that reaches a log or a reply's free-text detail."""
+    return MAC_TEXT.sub('device',str(text))
+def config_roles(config):
+    """A config's role -> address map with addresses upper-cased (headset reads are upper-case)."""
+    return {k:str(v).upper() for k,v in (config.get('roles') or {}).items()}
 
 def _mono():return time.monotonic()
 def _locked(method):
@@ -119,7 +127,7 @@ class Operation:
         self.steps=[s for s in self.steps if s['state']!='pending']
         seconds=round(_mono()-self.t0,2)
         if ok:self.result=dict(ok=True,text=text,seconds=seconds)
-        else:self.result=dict(ok=False,error_key=error_key,text=text,step=active,detail=MAC_TEXT.sub('device',str(detail or '')),seconds=seconds)
+        else:self.result=dict(ok=False,error_key=error_key,text=text,step=active,detail=redact(detail or ''),seconds=seconds)
         self.marks={};self.choices=None;self.finished_at=_mono();self._changed()
     def timings(self):return {s['name']:s['seconds'] for s in self.steps if 'seconds' in s and s['name']!='choose'}
     @_locked
@@ -185,7 +193,7 @@ class Hub:
     def running(self):
         op=self.operation;return bool(op and op.running)
     # ---- model ----
-    def roles(self):return {k:str(v).upper() for k,v in (self.config.get('roles') or {}).items()}
+    def roles(self):return config_roles(self.config)
     def _expire(self):
         op=self.operation
         if op and (op.finished and _mono()-op.finished_at>DONE_LINGER or op.phase=='choose' and _mono()-op.t0>op.deadline):self.operation=None
@@ -229,7 +237,7 @@ class Hub:
                 c=seen.get(ident)
                 if c and c.get('reachable'):controllers.append(dict(id=ident,state='here' if ident==read.get('via') else 'available'))
                 else:
-                    reason='Not checked yet' if c is None else 'No answer yet' if c.get('checking') else MAC_TEXT.sub('device',str(c.get('error') or 'Not connected'))
+                    reason='Not checked yet' if c is None else 'No answer yet' if c.get('checking') else redact(c.get('error') or 'Not connected')
                     controllers.append(dict(id=ident,state='offline',reason=reason))
             headset=dict(reachable=read_reachable,via=read.get('via') if read_reachable else None,read_age=age,battery=read.get('battery'),
                          noise=read.get('noise'),product=read.get('product') or 'Bose 700',controllers=controllers)

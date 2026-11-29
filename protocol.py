@@ -55,6 +55,10 @@ class Client:
         try:self.request(4,8,5,b'\x01',expected=(3,6,7),timeout=1)
         except Exception as e:
             if not (isinstance(e,socket.timeout) or (isinstance(e,ProtocolError) and 'acknowledge' in str(e))):raise
+    def identify(self):
+        """Product id (0.3): refuse anything but the NC700."""
+        ident=self.request(0,3)
+        if len(ident)!=3 or ident[:2]!=b'\x40\x24':raise ProtocolError('This controller supports only the Bose NC700')
     def noise(self):return parse_noise(self.request(1,5))
     def write_noise(self,level,enabled):
         try:self.request(1,5,2,bytes([10-level,int(enabled)]),timeout=.25)
@@ -76,10 +80,7 @@ class Client:
         return after
     def status(self,full=True,check_ident=True):
         # Verification polls pass full=False, check_ident=False: only the device list is needed.
-        if check_ident:
-            ident=self.request(0,3)
-            if len(ident)!=3 or ident[:2]!=b'\x40\x24':
-                raise ProtocolError('This controller supports only the Bose NC700')
+        if check_ident:self.identify()
         addresses=parse_list(self.request(4,4))
         devices=[parse_info(self.request(4,5,payload=a),a) for a in addresses]
         if not full:return {'devices':devices,'capacity':2}

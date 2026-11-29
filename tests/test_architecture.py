@@ -1,0 +1,57 @@
+"""Settled conventions, enforced (docs/architecture.md). Each test names the rule it keeps from coming back."""
+import ast,io,logging,re,sys,tempfile,unittest
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+import controller,statemachine
+PY=('protocol.py','statemachine.py','controller.py','configure.py','install_mac.py','build_android.py')
+LAYERS={'protocol':set(),'statemachine':set(),'controller':{'protocol','statemachine'},'configure':{'protocol','controller'}}
+
+def local_imports(name):
+    tree=ast.parse((ROOT/f'{name}.py').read_text());found=set()
+    for node in ast.walk(tree):
+        if isinstance(node,ast.Import):found|={a.name.split('.')[0] for a in node.names}
+        elif isinstance(node,ast.ImportFrom) and node.module and node.level==0:found.add(node.module.split('.')[0])
+    return found&{p[:-3] for p in PY}
+
+class Layers(unittest.TestCase):
+    def test_python_modules_depend_only_downwards(self):
+        """protocol (headset bytes) and statemachine (model) know nothing of the controller; no cycles."""
+        for name,allowed in LAYERS.items():
+            self.assertLessEqual(local_imports(name),allowed,name)
+
+class SingleSources(unittest.TestCase):
+    def source(self,name):return (ROOT/name).read_text()
+    def test_redaction_has_one_implementation(self):
+        """Bluetooth addresses are redacted by statemachine.redact (and the bose.timing filter), nowhere else."""
+        for name in PY:
+            if name!='statemachine.py':self.assertNotIn('MAC_TEXT',self.source(name),name)
+    def test_product_id_check_lives_in_the_protocol(self):
+        """The NC700 product id (0x40 0x24) is checked only by protocol.Client.identify."""
+        for name in PY:
+            if name!='protocol.py':self.assertNotRegex(self.source(name),r"x40\\x24|0x40, ?0x24",name)
+    def test_role_map_is_read_from_the_normalized_config(self):
+        """Controller normalizes roles once (upper-case addresses); no lookups with ad-hoc defaults or case folding."""
+        self.assertNotIn("config.get('roles'",self.source('controller.py'))
+        self.assertIs(controller.LABELS,statemachine.LABELS)
+    def test_bluez_paths_are_built_in_one_place(self):
+        self.assertEqual(len(re.findall(r"'/org/bluez/'",self.source('controller.py'))),1)
+
+class Behaviour(unittest.TestCase):
+    def test_timing_log_never_carries_an_address(self):
+        stream=io.StringIO();handler=logging.StreamHandler(stream);controller.TIMING.addHandler(handler)
+        try:controller.TIMING.warning('failed for %s','AA:BB:CC:DD:EE:01')
+        finally:controller.TIMING.removeHandler(handler)
+        self.assertEqual(stream.getvalue().strip(),'failed for device')
+    def test_roles_are_validated_normalized_and_saved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'config.json'
+            c=controller.Controller(dict(id='pc',name='PC',headset='AA:BB:CC:DD:EE:01',roles={'pc':'aa:bb:cc:dd:ee:02'},peers=[]),str(path))
+            self.assertEqual(c.own_address(),'AA:BB:CC:DD:EE:02')
+            self.assertEqual(c.save_roles({'phone':'aa:bb:cc:dd:ee:03'}),{'ok':True})
+            self.assertEqual(c.config['roles'],{'phone':'AA:BB:CC:DD:EE:03'})
+            self.assertIn('AA:BB:CC:DD:EE:03',path.read_text())
+            with self.assertRaises(ValueError):c.save_roles({'tv':'AA:BB:CC:DD:EE:04'})
+            with self.assertRaises(ValueError):c.save_roles({'pc':'not-an-address'})
+
+if __name__=='__main__':unittest.main()

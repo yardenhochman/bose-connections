@@ -15,6 +15,7 @@ PC='AA:AA:AA:AA:AA:AA';PHONE='BB:BB:BB:BB:BB:BB';TV='CC:CC:CC:CC:CC:CC';MAC='DD:
 def device(a,connected,current=False):return dict(address=a,connected=connected,current=current,name=a)
 def state(devices):return {'devices':devices,'battery':80}
 class Fake:
+ identify=Client.identify  # the real product-id check over this fake's request()
  def __init__(self,devices,apply=True):self.devices=devices;self.calls=[];self.apply=apply
  def status(self,**kwargs):self.status_calls=getattr(self,'status_calls',[])+[kwargs];return state([dict(d) for d in self.devices])
  def action(self,action,a):
@@ -362,6 +363,7 @@ def text(key):
  return value
 class Headset:
  "Fake NC700 shared by every controller; `script` answers each connect command in turn (contract 'headset' scripts)."
+ identify=Client.identify
  def __init__(self,start,script,clock):
   self.devices=[device(a,a in start) for a in (PC,PHONE,MAC,TV)];self.script=list(script);self.clock=clock;self.reader=None;self.connects=0;self.calls=[]
  def down(self):return bool(self.script) and self.script[0]=='unreachable'

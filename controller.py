@@ -1,29 +1,31 @@
 #!/usr/bin/env python3
 """Local GUI and authenticated symmetric relay for the personal Bose controller."""
-import argparse, concurrent.futures, contextlib, hmac, http.client, ipaddress, json, logging, os, queue, re, shutil, socket, subprocess, sys, threading, time
+import argparse, concurrent.futures, contextlib, functools, hmac, http.client, ipaddress, json, logging, os, queue, re, shutil, socket, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.request import Request,urlopen
 from urllib.parse import urlsplit, parse_qs
 from protocol import connection, mac_bytes, ProtocolError, ActionUnconfirmed, validate_noise
-from statemachine import Hub, Operation, STEPS, BluezWatcher, PactlWatcher, ReadScheduler
+from statemachine import Hub, Operation, STEPS, LABELS, ROLES, BluezWatcher, PactlWatcher, ReadScheduler, redact, config_roles
 ROOT=Path(__file__).resolve().parent
 TIMING=logging.getLogger('bose.timing')
+class _Redacted(logging.Filter):
+    """Every bose.timing line leaves without Bluetooth addresses, whoever logs it."""
+    def filter(self,record):
+        record.msg=redact(record.getMessage());record.args=None;return True
+TIMING.addFilter(_Redacted())
 PRELUDE_TTL=5.0        # reuse an overview this young for connect/disconnect checks
 EXCLUDE_GRACE=5.0      # after one controller answered, wait this long at most for the rest
 POLL_INTERVAL=.15      # read-back poll spacing
 DISCONNECT_WAIT=4.0    # was 6 polls x 0.4 s plus six full status reads
 CONNECT_WAIT=10.0      # was 4 s ack + 8 polls x 0.5 s plus eight full status reads, from command send
-MAC_TEXT=re.compile(r'(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b')
 # Tap-to-switch contract (tests/switch-contract.json; a test keeps these equal to it).
 SOURCES=('android-app','android-tile','omarchy','web','mac-menu','mac-popover','desk','couch','repair')
-LABELS={'phone':'Phone','mac':'Mac','pc':'PC'}
 MESSAGES={'pending':'Connecting…','replacing':'Replacing {label}…','ok':'Playing on Bose 700','busy':'Both slots busy · choose one to replace',
     'replace':'Replace {label}','retry_hint':' · tap to retry','errors':{'unreachable':'Couldn’t reach the headphones','timeout':'Took too long to switch',
     'unverified':'The headphones didn’t confirm the switch','keep_one':'Can’t replace that one: keep a phone, PC or Mac connected',
     'no_audio':'Connected, but no sound from the headphones','audio_not_moved':'Headphones connected, but PC audio didn’t switch','forgotten':'The headphones forgot this PC · hold their Bluetooth button until “Ready to connect”'}}
 REQUEST_ID=re.compile(r'[A-Za-z0-9_-]{1,32}')
-TARGETS=('pc','mac','phone')
 AUTO_RELEASE=('desk','couch')  # ?wait=1 callers that keep the phone (contract expect_desk); the non-blocking API always does
 SWITCH_DEADLINE=150.0  # contract rules.deadline_seconds
 PAGE_WAIT=45.0;PAGE_GAP=3.0;SINK_WAIT=6.0  # Linux: page BlueZ every 3 s for up to 45 s; wait up to 6 s for the sink per recovery step
@@ -53,7 +55,15 @@ def error_key(error):
     if 'not verified' in text or 'not confirm' in text or 'acknowledg' in text:return 'unverified'
     return 'unreachable'
 def error_reply(key,detail):
-    return dict(ok=False,error_key=key,error=MESSAGES['errors'][key],detail=str(detail))
+    return dict(ok=False,error_key=key,error=MESSAGES['busy'] if key=='busy' else MESSAGES['errors'][key],detail=str(detail))
+def switch_error_key(error):
+    """The key a switch step fails with: full slots met mid-switch mean the change was not verified."""
+    key=error_key(error);return 'unverified' if key=='busy' else key
+def bluez_adapter(adapter):
+    """The BlueZ object path of a config's adapter, validated (hci0, hci1, …)."""
+    if not adapter.startswith('hci') or not adapter[3:].isdigit():raise ValueError('Invalid BlueZ adapter')
+    return '/org/bluez/'+adapter
+def bluez_device(adapter,address):return bluez_adapter(adapter)+'/dev_'+address.upper().replace(':','_')
 def clean_id(value):
     """A request id cut down to the allowed pattern (an older phone sends 36-char UUIDs), or None."""
     value=re.sub(r'[^A-Za-z0-9_-]','',value)[:32] if isinstance(value,str) else '';return value or None
@@ -75,7 +85,7 @@ REPAIR_READS=3  # switch passes after a same-tap re-pair while the headset's dev
 class Audio:
     """This PC's BlueZ link to the headset and its PipeWire sink (ported from the desk bar). Tests pass a fake with the same methods."""
     def __init__(self,headset,adapter='hci0'):
-        self.headset=headset.upper();self.path='/org/bluez/'+adapter+'/dev_'+self.headset.replace(':','_')
+        self.headset=headset.upper();self.path=bluez_device(adapter,self.headset)
     def run(self,argv,timeout=4):
         try:
             done=subprocess.run(argv,capture_output=True,text=True,timeout=timeout)
@@ -201,10 +211,18 @@ def ensure_sink(audio,end,wake=None):
 MAIN_TASKS=queue.Queue()
 def on_main(func):
     future=concurrent.futures.Future();MAIN_TASKS.put((future,func));return future.result(timeout=90)
+def main_thread_on_mac(method):
+    """macOS: IOBluetooth only answers on the main thread's run loop, so a call from another thread runs there (main())."""
+    @functools.wraps(method)
+    def wrapper(*args,**kwargs):
+        if sys.platform=='darwin' and threading.current_thread()!=threading.main_thread():return on_main(lambda:method(*args,**kwargs))
+        return method(*args,**kwargs)
+    return wrapper
 
 class Controller:
-    def __init__(self,config):
-        self.config=config;self.lock=threading.Lock();self.channel=config.get('channel',2)
+    def __init__(self,config,config_path=None):
+        config['roles']=config_roles(config)  # one spelling of every address: upper-case, as the headset reports them
+        self.config=config;self.config_path=config_path;self.lock=threading.Lock();self.channel=config.get('channel',2)
         self.cache={};self.last_error=None
         self.discovery_lock=threading.Lock();self.discovery_timer=None;self.discovery_restore=None
         self.status_pool=concurrent.futures.ThreadPoolExecutor(max_workers=4)
@@ -215,25 +233,31 @@ class Controller:
         self.audio=None  # Linux sink control for /api/switch: None = detect, False = none, or an Audio-like object (tests)
         self.hub=Hub(config)  # the reconciled state behind GET /api/state (statemachine.py)
         self.reads=None;self.watchers=[]
+    def snapshot_path(self):return Path(self.config_path).with_name('snapshot.json') if self.config_path else None
     def cached_overview(self):
         try:
-            state=json.loads(Path(self.config_path).with_name('snapshot.json').read_text())
+            state=json.loads(self.snapshot_path().read_text())
             state['cached']=True
             return state
         except (AttributeError,OSError,ValueError):
-            return dict(controllers=[],devices=[],roles=self.config.get('roles',{}),reachable=False,battery=None,capacity=2,here=self.config['id'],cached=True)
+            return dict(controllers=[],devices=[],roles=self.config['roles'],reachable=False,battery=None,capacity=2,here=self.config['id'],cached=True)
     def store_snapshot(self,state):
-        if hasattr(self,'config_path'):
-            with self.snapshot_lock:save_config(state,Path(self.config_path).with_name('snapshot.json'))
+        if self.config_path:
+            with self.snapshot_lock:save_config(state,self.snapshot_path())
+    def own_address(self):return self.config['roles'].get(self.config['id'],'')
+    def save_roles(self,roles):
+        """POST /api/roles: replace the role map (pc, phone, mac only) and persist it. Not synchronized to peers."""
+        if not isinstance(roles,dict) or set(roles)-set(ROLES):raise ValueError('Unknown controller')
+        for a in roles.values():mac_bytes(a)
+        self.config['roles']=config_roles(dict(roles=roles))
+        if self.config_path:save_config(self.config,self.config_path)
+        return {'ok':True}
+    @main_thread_on_mac
     def local_status(self):
-        if sys.platform=='darwin' and threading.current_thread()!=threading.main_thread():return on_main(self.local_status)
         with self.lock:
             try:
                 if sys.platform.startswith('linux'):
-                    mac_bytes(self.config['headset'])
-                    adapter=self.config.get('adapter','hci0')
-                    if not adapter.startswith('hci') or not adapter[3:].isdigit():raise ValueError('Invalid BlueZ adapter')
-                    path='/org/bluez/'+adapter+'/dev_'+self.config['headset'].replace(':','_')
+                    mac_bytes(self.config['headset']);path=bluez_device(self.config.get('adapter','hci0'),self.config['headset'])
                     status=subprocess.run(['busctl','get-property','org.bluez',path,'org.bluez.Device1','Connected'],capture_output=True,text=True,timeout=2,check=True)
                     self.observe_link(status.stdout.strip()=='b true')
                     if status.stdout.strip()!='b true':raise NotLinked('Headset is not connected to this PC')
@@ -250,7 +274,7 @@ class Controller:
                 self.last_error=str(e)
                 # The last read, marked stale: this controller is not reading now (current=False), and with no OS link its own
                 # device holds no slot, whatever that read said (2026-11-10: a stale row showed the PC connected after the Mac let go).
-                own=self.config.get('roles',{}).get(self.config['id'])
+                own=self.own_address()
                 unlinked=isinstance(e,NotLinked)
                 devices=[dict(d,current=False,**({'connected':False} if unlinked and d.get('address')==own else {})) for d in self.cache.get('devices',[])]
                 state=dict(node=self.config['name'],controller=self.config['id'],reachable=False,error=str(e),devices=devices,stale=True)
@@ -275,13 +299,10 @@ class Controller:
         # BlueZ can be powered but non-connectable when hidden. A short visibility
         # window permits the paired headset's incoming connection without root.
         target=data.get('address','').upper();mac_bytes(target)
-        if target!=self.config.get('roles',{}).get(self.config['id']):
+        if target!=self.own_address():
             raise ValueError('Only this controller can prepare its own Bluetooth connection')
         if not sys.platform.startswith('linux'):return dict(ok=True)
-        adapter=self.config.get('adapter','hci0')
-        if not adapter.startswith('hci') or not adapter[3:].isdigit():raise ValueError('Invalid BlueZ adapter')
-        base=['busctl']
-        path='/org/bluez/'+adapter
+        base=['busctl'];path=bluez_adapter(self.config.get('adapter','hci0'))
         with self.discovery_lock:
             if self.discovery_restore is None:
                 value=subprocess.run(base+['get-property','org.bluez',path,'org.bluez.Adapter1','Discoverable'],capture_output=True,text=True,timeout=2,check=True).stdout.strip()
@@ -317,13 +338,13 @@ class Controller:
         valid=[s for s in states if s.get('reachable')]
         freshest=max(valid,key=lambda s:s.get('observed',0),default=None)
         # A controller that knows it has no link to the headset holds no slot, even if the headset's list still shows it.
-        unlinked={self.config.get('roles',{}).get(s['controller']) for s in states if s.get('link') is False}-{None}
+        unlinked={self.config['roles'].get(s['controller']) for s in states if s.get('link') is False}-{None}
         devices=[dict(d,connected=False,current=False) if d.get('address') in unlinked else d for d in (freshest or {}).get('devices',[])]
-        roles=dict(self.config.get('roles',{}))
+        roles=dict(self.config['roles'])
         for state in valid:
             for d in state.get('devices',[]):
                 if d.get('current'):roles[state['controller']]=d['address']
-        result=dict(controllers=states,devices=devices,roles=roles,reachable=bool(valid),battery=(freshest or {}).get('battery'),capacity=2,here=self.config['id'],known_roles=self.config.get('roles',{}),observed=(freshest or {}).get('observed'),cached=False,noise=(freshest or {}).get('noise'))
+        result=dict(controllers=states,devices=devices,roles=roles,reachable=bool(valid),battery=(freshest or {}).get('battery'),capacity=2,here=self.config['id'],known_roles=self.config['roles'],observed=(freshest or {}).get('observed'),cached=False,noise=(freshest or {}).get('noise'))
         if valid:self.store_snapshot(result);self.last_overview=(time.monotonic(),result)
         elif not wait_all:
             previous=self.cached_overview()
@@ -333,10 +354,10 @@ class Controller:
         return result
     def observe(self,view):
         try:self.hub.ingest(view)
-        except Exception as e:TIMING.warning('bose.state ingest failed: %s',MAC_TEXT.sub('device',str(e)))
+        except Exception as e:TIMING.warning('bose.state ingest failed: %s',e)
     def observe_link(self,value):
         try:self.hub.set_link(value)
-        except Exception as e:TIMING.warning('bose.state link failed: %s',MAC_TEXT.sub('device',str(e)))
+        except Exception as e:TIMING.warning('bose.state link failed: %s',e)
     @contextlib.contextmanager
     def open_headset(self):
         with contextlib.ExitStack() as stack:
@@ -346,12 +367,12 @@ class Controller:
                 raise HeadsetUnreachable(str(e)) from e
             yield client
     @contextlib.contextmanager
-    def phase(self,timing,name):
+    def timed(self,timing,name):
         start=time.monotonic()
         try:yield
         finally:timing[name]=timing.get(name,0)+time.monotonic()-start
     def label(self,address,devices=None):
-        for ident,value in self.config.get('roles',{}).items():
+        for ident,value in self.config['roles'].items():
             if value==address:return ident
         for i,d in enumerate(devices or []):
             if d.get('address')==address:return f'device#{i+1}'
@@ -361,7 +382,7 @@ class Controller:
         if isinstance(rid,str) and REQUEST_ID.fullmatch(rid):parts.append(f'id={rid}')  # same id as the origin's bose.switch line
         if mode:parts.append(f'prelude_mode={mode}')
         parts+=[f'{k}={v:.2f}s' for k,v in timing.items()]+[f'total={total:.2f}s']
-        TIMING.info(MAC_TEXT.sub('device',' '.join(parts)))
+        TIMING.info(' '.join(parts))
     def full_state(self,read,source=None,view=None):
         """Overview-shaped state from a verified headset read merged with the latest known controllers and roles."""
         source=source or self.config['id']
@@ -374,16 +395,16 @@ class Controller:
         for i,c in enumerate(controllers):
             if c.get('controller')==source:controllers[i]=entry;break
         else:controllers.append(entry)
-        roles=dict(base.get('roles') or self.config.get('roles',{}))
+        roles=dict(base.get('roles') or self.config['roles'])
         for d in read['devices']:
             if d.get('current'):roles[source]=d['address']
-        result=dict(controllers=controllers,devices=read['devices'],roles=roles,reachable=True,battery=read.get('battery'),capacity=2,here=self.config['id'],known_roles=self.config.get('roles',{}),observed=observed,cached=False,noise=read.get('noise'))
+        result=dict(controllers=controllers,devices=read['devices'],roles=roles,reachable=True,battery=read.get('battery'),capacity=2,here=self.config['id'],known_roles=self.config['roles'],observed=observed,cached=False,noise=read.get('noise'))
         self.store_snapshot(result);self.observe(result)
         # Keep the old timestamp: peer entries merged in here are no fresher than the overview they came from.
         self.last_overview=(last[0] if last else float('-inf'),result)
         return result
+    @main_thread_on_mac
     def local_action(self,data,prelude=None,mode=None):
-        if sys.platform=='darwin' and threading.current_thread()!=threading.main_thread():return on_main(lambda:self.local_action(data,prelude,mode))
         timing={} if prelude is None else {'prelude':prelude}
         info=dict(outcome=None,target='-');start=time.monotonic()
         try:
@@ -407,16 +428,13 @@ class Controller:
             with self.lock:
                 with self.open_headset() as client:
                     try:
-                        with self.phase(timing,'before'):
-                            if not self.ident_ok:
-                                ident=client.request(0,3)
-                                if len(ident)!=3 or ident[:2]!=b'\x40\x24':raise ProtocolError('This controller supports only the Bose NC700')
-                                self.ident_ok=True
-                        with self.phase(timing,'command'):result=client.set_noise(level,enabled)
+                        with self.timed(timing,'before'):
+                            if not self.ident_ok:client.identify();self.ident_ok=True
+                        with self.timed(timing,'command'):result=client.set_noise(level,enabled)
                     except Exception:
                         self.ident_ok=False;raise
                     try:
-                        with self.phase(timing,'verify'):fresh=client.status(full=False,check_ident=False)
+                        with self.timed(timing,'verify'):fresh=client.status(full=False,check_ident=False)
                     except (ProtocolError,OSError):fresh=None
             last=self.last_overview
             known=self.cache if self.cache.get('devices') else (last[1] if last else self.cached_overview())
@@ -432,7 +450,7 @@ class Controller:
         mac_bytes(target)
         if action=='pairing':
             # Only for a configured controller whose key the headset dropped; returns who was connected, since pairing mode drops a device.
-            if target not in set(self.config.get('roles',{}).values()):raise ValueError('Pairing mode only for a known controller')
+            if target not in set(self.config['roles'].values()):raise ValueError('Pairing mode only for a known controller')
             with self.lock:
                 with self.open_headset() as client:
                     before=client.status(check_ident=not self.ident_ok);self.ident_ok=True
@@ -444,13 +462,13 @@ class Controller:
         with self.lock:
             with self.open_headset() as client:
                 try:
-                    with self.phase(timing,'before'):
+                    with self.timed(timing,'before'):
                         before=client.status(check_ident=not self.ident_ok);self.ident_ok=True
                     devices={d['address']:d for d in before['devices']}
                     info['target']=self.label(target,before['devices'])
                     if target not in devices:raise ValueError('Select a device already remembered by the headset')
                     current={d['address'] for d in devices.values() if d['current']}
-                    anchors=set(self.config.get('roles',{}).values())|current|set(data.get('anchors',[]))
+                    anchors=set(self.config['roles'].values())|current|set(data.get('anchors',[]))
                     connected={d['address'] for d in devices.values() if d['connected']}
                     disconnect=target if action=='disconnect' else replace
                     if action=='connect' and target in connected:
@@ -467,19 +485,19 @@ class Controller:
                         if disconnect in current:
                             raise ValueError('This controller is providing access. Use another connected controller to disconnect it.')
                         sent=time.monotonic()
-                        with self.phase(timing,'command'):
+                        with self.timed(timing,'command'):
                             try:client.action('disconnect',disconnect)
                             except ActionUnconfirmed:pass
-                        with self.phase(timing,'verify'):
+                        with self.timed(timing,'verify'):
                             interim=self.await_read(client,lambda s:not any(d['address']==disconnect and d['connected'] for d in s['devices']),DISCONNECT_WAIT,sent)
                         if interim is None:raise ProtocolError('Disconnect was not verified; no further commands sent')
                     if action=='connect':
                         sent=time.monotonic()
                         # An unacknowledged connect is never resent: wait for read-back instead.
-                        with self.phase(timing,'command'):
+                        with self.timed(timing,'command'):
                             try:client.action('connect',target)
                             except ActionUnconfirmed:pass
-                        with self.phase(timing,'verify'):
+                        with self.timed(timing,'verify'):
                             after=self.await_read(client,lambda s:any(d['address']==target and d['connected'] for d in s['devices']),CONNECT_WAIT,sent)
                     else:after=interim
                     if after is None:raise ProtocolError('Command acknowledged but connection change was not verified. Refresh before trying again.')
@@ -542,7 +560,7 @@ class Controller:
     def role_label(self,address,devices=None):
         role=self.label(address,devices);return LABELS.get(role,role)
     def log_switch(self,source,rid,info,outcome,start):
-        TIMING.info(MAC_TEXT.sub('device',f"bose.switch source={source} id={rid} target={info.get('target','-')} replace={info.get('replace','-')} outcome={outcome} via={info.get('via','local')} total={time.monotonic()-start:.2f}s"))
+        TIMING.info(f"bose.switch source={source} id={rid} target={info.get('target','-')} replace={info.get('replace','-')} outcome={outcome} via={info.get('via','local')} total={time.monotonic()-start:.2f}s")
     def override_request(self,data):
         """POST /api/override from a front end. Connection changes take the switch lock, carry contract texts and log one bose.switch line."""
         if data.get('action') not in ('connect','disconnect'):request_tags(data);return self.override(data)  # noise: not a switch, no line
@@ -566,7 +584,7 @@ class Controller:
         finally:self.log_switch(source,rid,info,outcome,start)
     def role_of(self,address):
         address=str(address or '').upper()
-        return next((r for r,a in self.config.get('roles',{}).items() if str(a).upper()==address and r in LABELS),None)
+        return next((r for r,a in self.config['roles'].items() if a==address and r in LABELS),None)
     def device_label(self,address,devices=None):
         """A label for step texts: the role label, else the name the headset gave the device."""
         role=self.role_of(address)
@@ -599,7 +617,7 @@ class Controller:
                 op.finish(False,text,key,result.get('detail') or result.get('error'))
         finally:
             times=' '.join(f'{k}={v:.2f}s' for k,v in op.timings().items())
-            TIMING.info(MAC_TEXT.sub('device',f'bose.timing id={op.id} {times} total={time.monotonic()-start:.2f}s'.replace('  ',' ')))
+            TIMING.info(f'bose.timing id={op.id} {times} total={time.monotonic()-start:.2f}s'.replace('  ',' '))
             if self.reads:self.reads.kick()
     def relay_action(self,data):
         """Mesh /api/action from a peer: runs here; a connection change logs one bose.switch line with the origin's id (via=local)."""
@@ -610,7 +628,7 @@ class Controller:
         try:
             try:result=self.local_action(data)
             except Exception as e:
-                key=error_key(e);raise ReplyError(dict(ok=False,error_key=key,error=MESSAGES['busy'] if key=='busy' else MESSAGES['errors'][key],detail=str(e))) from e
+                raise ReplyError(error_reply(error_key(e),e)) from e
             outcome='ok';return result
         except ReplyError as e:
             outcome='error:'+e.reply['error_key'];raise
@@ -635,7 +653,7 @@ class Controller:
             if 'replace' in data and not isinstance(data['replace'],str):raise ValueError('Invalid replace address')
             if data.get('replace'):mac_bytes(data['replace'])
             role=data.get('target',self.config['id'])
-            if role not in TARGETS or not self.config.get('roles',{}).get(role):raise ValueError('Unknown target')
+            if role not in ROLES or not self.config['roles'].get(role):raise ValueError('Unknown target')
             return source,rid,role
         except Exception:
             self.log_switch(source,rid,dict(via='local',target=LABELS.get(data.get('target'),'-') if isinstance(data.get('target'),str) else '-'),'error:invalid',start);raise
@@ -664,7 +682,7 @@ class Controller:
         except Exception:self.switch_lock.release();raise
         def work():
             try:self.run_operation(data,dict(via='local',op=op,auto=True),op,start,source,rid)
-            except Exception as e:TIMING.warning('bose.switch worker failed: %s',MAC_TEXT.sub('device',str(e)))
+            except Exception as e:TIMING.warning('bose.switch worker failed: %s',e)
             finally:self.switch_lock.release()
         threading.Thread(target=work,name='bose-switch-'+op.id,daemon=True).start()
         return dict(accepted=True,operation=op.to_json(),seq=self.hub.seq)
@@ -680,7 +698,7 @@ class Controller:
             wall=time.time()
             try:result=self.switch(data,info)
             except Exception as e:
-                key=error_key(e) if error_key(e)!='busy' else 'unverified'
+                key=switch_error_key(e)
                 if info.get('paged_unreadable') and key=='unreachable' and self.key_forgotten(wall-1):result=self.recover_forgotten(data,info,wall)
                 else:result=error_reply(key,e)
             outcome='ok' if result.get('ok') else 'busy' if result.get('busy') else 'error:'+result['error_key']
@@ -700,7 +718,7 @@ class Controller:
     def recover_forgotten(self,data,info,wall):
         """The headset dropped this PC's key. With a peer's help: pairing mode, re-pair, switch, give back the dropped slot, all in
         this tap. Without one: reply forgotten (hold the button) and keep waiting for pairing mode in the background."""
-        here=str(self.config.get('roles',{}).get(self.config['id'],'')).upper()
+        here=self.own_address()
         held=self.remote_pairing(here)
         if held is not None and self.switch_audio().repair(wait=30):
             # Just after pairing the headset briefly sends a device list no controller accepts ("Unexpected device information
@@ -712,7 +730,7 @@ class Controller:
                     try:page_until_linked(audio,time.monotonic()+COST['page']+PAGE_GAP+15)  # room for two pages
                     except SwitchError:pass
                 try:result=self.switch({k:v for k,v in data.items() if k!='replace'},info)
-                except Exception as e:result=error_reply(error_key(e) if error_key(e)!='busy' else 'unverified',e)
+                except Exception as e:result=error_reply(switch_error_key(e),e)
                 if result.get('error_key') not in ('unreachable','unverified') or attempt==REPAIR_READS-1:break
                 time.sleep(1.5)
             self.give_back(held,here)
@@ -724,7 +742,7 @@ class Controller:
         for address in held:
             if address==here:continue
             try:self.override(dict(action='connect',address=address,source='repair'),{},40)
-            except Exception as e:TIMING.warning('bose.repair reconnect failed: %s',MAC_TEXT.sub('device',str(e)))
+            except Exception as e:TIMING.warning('bose.repair reconnect failed: %s',e)
     def start_repair(self):
         """Background: wait for pairing mode, re-pair, then run the switch once (source=repair). One at a time."""
         with self.repair_lock:
@@ -733,7 +751,7 @@ class Controller:
         def run():
             try:
                 if self.switch_audio().repair():self.switch_request(dict(source='repair'))
-            except Exception as e:TIMING.warning('bose.repair failed: %s',MAC_TEXT.sub('device',str(e)))
+            except Exception as e:TIMING.warning('bose.repair failed: %s',e)
             finally:
                 with self.repair_lock:self.repairing=False
         threading.Thread(target=run,daemon=True).start()
@@ -744,10 +762,7 @@ class Controller:
     @staticmethod
     def held(view):return [d for d in view.get('devices',[]) if d.get('connected')] if view.get('reachable') else []
     def busy_reply(self,view):
-        connected=self.held(view)
-        def label(d):
-            role=self.label(d['address'],None);return LABELS.get(role) or d.get('name') or 'device'
-        return dict(ok=False,busy=True,error_key='busy',error=MESSAGES['busy'],slots=[dict(address=d['address'],label=label(d)) for d in connected])
+        return dict(ok=False,busy=True,error_key='busy',error=MESSAGES['busy'],slots=[dict(address=d['address'],label=self.device_label(d['address'],[d])) for d in self.held(view)])
     def switch(self,data,info):
         """Move the headset to roles[target] (default: this controller) with a true status (docs/state-machine.md §2,
         tests/switch-contract.json): reading → [releasing] → connecting → [audio, own device on Linux only].
@@ -755,7 +770,7 @@ class Controller:
         choice) a busy reply / choose phase, never a guess. Resends a connect at most once, after a fresh read shows the
         target absent and a slot free; never while a peer's reply may be outstanding."""
         end=time.monotonic()+SWITCH_DEADLINE;here=self.config['id'];role=data.get('target') or here
-        target=str(self.config.get('roles',{}).get(role,'')).upper()
+        target=self.config['roles'].get(role,'')
         audio=self.switch_audio() if role==here else None
         op=info.get('op') or Operation(data.get('source','unknown'),role)
         info.update(target=LABELS.get(role,role),replace='-',via='local')
@@ -836,13 +851,13 @@ class Controller:
     def release_choice(self,held,role):
         """Keep the phone: with the phone and exactly one other device in the slots, release that one. None otherwise
         (target is the phone, or no phone holds a slot): the user chooses."""
-        phone=str(self.config.get('roles',{}).get('phone','')).upper()
+        phone=self.config['roles'].get('phone','')
         others=[a for a in held if a!=phone]
         return others[0] if role!='phone' and phone in held and len(others)==1 else None
     def release(self,address,tags,info,left):
         """Free one slot with a verified disconnect, sent once. This PC's own slot: drop its own BlueZ link."""
         audio=self.switch_audio()
-        if address==str(self.config.get('roles',{}).get(self.config['id'],'')).upper() and audio and audio.linked():
+        if address==self.own_address() and audio and audio.linked():
             error=audio.drop();stop=time.monotonic()+DISCONNECT_WAIT
             while audio.linked():
                 if time.monotonic()>stop:raise SwitchError('unverified','This PC did not release its link: '+(error or 'still linked'))
@@ -851,7 +866,7 @@ class Controller:
             return
         try:result=self.override(dict(tags,action='disconnect',address=address),info,max(1.0,left()))
         except Exception as e:
-            key=error_key(e);raise SwitchError('unverified' if key=='busy' else key,str(e)) from e
+            raise SwitchError(switch_error_key(e),str(e)) from e
         if isinstance(result,dict) and result.get('ok') and result.get('verified'):return
         result=result if isinstance(result,dict) else {}
         raw=str(result.get('detail') or result.get('error') or 'Release not confirmed')
@@ -952,13 +967,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/switch/cancel' and not self.server.mesh:result=self.server.controller.switch_cancel(data)
             elif path=='/api/prepare-connect':result=self.server.controller.prepare_connect(data)
             elif path=='/api/action' and self.server.mesh:result=self.server.controller.relay_action(data)
-            elif path=='/api/roles' and not self.server.mesh:
-                roles=data.get('roles',{})
-                if set(roles)-{'pc','phone','mac'}:raise ValueError('Unknown controller')
-                for a in roles.values():mac_bytes(a)
-                self.server.controller.config['roles']=roles
-                save_config(self.server.controller.config,self.server.controller.config_path)
-                result={'ok':True}
+            elif path=='/api/roles' and not self.server.mesh:result=self.server.controller.save_roles(data.get('roles',{}))
             else:return self.send(404,{'error':'Not found'})
             self.send(200,result)
         except ReplyError as e:self.send(400,e.reply)
@@ -972,7 +981,7 @@ def save_config(config,path):
 def main():
     logging.basicConfig(level=logging.INFO,format='%(message)s',stream=sys.stdout)
     parser=argparse.ArgumentParser();parser.add_argument('--config',default=str(Path.home()/'.local/state/bose-control/config.json'));parser.add_argument('--status',action='store_true')
-    args=parser.parse_args();config=json.loads(Path(args.config).read_text());ctl=Controller(config);ctl.config_path=args.config
+    args=parser.parse_args();config=json.loads(Path(args.config).read_text());ctl=Controller(config,args.config)
     if args.status:print(json.dumps(ctl.local_status(),indent=2));return
     for attempt in range(6):
         try:
