@@ -1,5 +1,5 @@
 """Settled conventions, enforced (docs/architecture.md). Each test names the rule it keeps from coming back."""
-import ast,io,logging,re,sys,tempfile,unittest
+import ast,io,json,logging,re,sys,tempfile,unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -32,10 +32,21 @@ class SingleSources(unittest.TestCase):
             if name!='protocol.py':self.assertNotRegex(self.source(name),r"x40\\x24|0x40, ?0x24",name)
     def test_role_map_is_read_from_the_normalized_config(self):
         """Controller normalizes roles once (upper-case addresses); no lookups with ad-hoc defaults or case folding."""
-        self.assertNotIn("config.get('roles'",self.source('controller.py'))
+        self.assertNotRegex(self.source('controller.py'),r"config\.get\(\s*['\"]roles")
         self.assertIs(controller.LABELS,statemachine.LABELS)
     def test_bluez_paths_are_built_in_one_place(self):
         self.assertEqual(len(re.findall(r"'/org/bluez/'",self.source('controller.py'))),1)
+
+class FrontEndWords(unittest.TestCase):
+    """machine-tables.json texts and release_check texts: one wording in every front end."""
+    FRONTS={'dashboard':['web/app.js'],'popup':['linux/*.qml'],'android':['android/*.java'],'mac':['mac/*.m','mac/*.h']}
+    def sources(self,globs):return '\n'.join(p.read_text() for g in globs for p in sorted(ROOT.glob(g)))
+    def test_every_front_end_uses_the_shared_words(self):
+        tables=json.loads((ROOT/'tests/machine-tables.json').read_text())
+        words=[v for k,v in tables['texts'].items() if k!='about']+list(tables['release_check']['texts'].values())
+        missing=[f'{front}: {part!r}' for front,globs in self.FRONTS.items() for text in [self.sources(globs)] for word in words
+                 for part in filter(None,(s.strip(' ') for s in re.split(r'\{\w+\}',word))) if part not in text]
+        self.assertEqual(missing,[])
 
 class Behaviour(unittest.TestCase):
     def test_timing_log_never_carries_an_address(self):

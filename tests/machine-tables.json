@@ -1,5 +1,5 @@
 {
-  "about": "Transition tables shared by the dashboard (web/app.js: interact, noiser, intents) and the Omarchy popup (linux/BoseModel.qml: interactNext, noiseNext, intentNext; android/Machines.java; mac/Machines.h). tests/web_machines.cjs and tests/bose_model.qml both run every row, so the two front ends keep one behaviour. A row is [from, event, to]. docs/state-machines.md 5 and 6.",
+  "about": "Transition tables shared by the dashboard (web/app.js: interact, noiser, intents) and the Omarchy popup (linux/BoseModel.qml: interactNext, noiseNext, intentNext; android/Machines.java; mac/Machines.h). tests/web_machines.cjs and tests/bose_model.qml both run every row, so the two front ends keep one behaviour. A row is [from, event, to]; release_check rows are [intent, devices, live, decision, body]. docs/state-machines.md 5 and 6.",
   "interact": {
     "about": "Dashboard interact and popup interactNext (docs/state-machines.md 2, 6). One value for a slot choice, a Use here offer and the change in flight.",
     "values": {"slotsB": [{"address": "BB:BB:BB:BB:BB:BB", "label": "Mac"}]},
@@ -99,5 +99,52 @@
       [false, "held", "idle", true, "resume-noise"], [false, "held", "idle", false, "drop-noise"],
       [false, "waiting", "idle", true, "noise"], [false, "waiting", "idle", false, "noise"], [false, "idle", "idle", true, "idle"]
     ]
+  },
+  "release_check": {
+    "about": "A queued intent released when the work before it ended is checked against the verified snapshot first (docs/state-machines.md 6b). Row: [intent, connected device keys of the snapshot (all four are saved), live, decision, body]. body null = nothing is sent; else the request sent (here/switch run as queued). Decisions: run, already-connected, already-disconnected, busy (ask which slot, never guess), unreachable (send nothing). texts holds what the status line says for each decision.",
+    "devices": ["AA", "BB", "CC", "DD"],
+    "intents": {
+      "discA": {"action": "disconnect", "address": "AA"},
+      "connB": {"action": "connect", "address": "BB"},
+      "connBrA": {"action": "connect", "address": "BB", "replace": "AA"},
+      "connZ": {"action": "connect", "address": "ZZ"},
+      "here": {"action": "here"},
+      "toMac": {"action": "switch", "target": "mac"}
+    },
+    "rows": [
+      ["discA", ["AA"], true, "run", {"action": "disconnect", "address": "AA"}],
+      ["discA", ["CC"], true, "already-disconnected", null],
+      ["discA", ["AA"], false, "unreachable", null],
+      ["connB", ["BB"], true, "already-connected", null],
+      ["connB", ["AA"], true, "run", {"action": "connect", "address": "BB"}],
+      ["connB", [], true, "run", {"action": "connect", "address": "BB"}],
+      ["connB", ["AA", "CC"], true, "busy", null],
+      ["connB", ["AA"], false, "unreachable", null],
+      ["connBrA", ["AA", "CC"], true, "run", {"action": "connect", "address": "BB", "replace": "AA"}],
+      ["connBrA", ["CC"], true, "run", {"action": "connect", "address": "BB"}],
+      ["connBrA", ["CC", "DD"], true, "busy", null],
+      ["connBrA", ["BB", "CC"], true, "already-connected", null],
+      ["connZ", ["AA"], true, "unreachable", null],
+      ["here", [], false, "run", {"action": "here"}],
+      ["toMac", ["AA", "CC"], false, "run", {"action": "switch", "target": "mac"}]
+    ],
+    "texts": {
+      "already-connected": "{name} is already connected",
+      "already-disconnected": "{name} is already disconnected",
+      "unreachable": "{verb} not sent: the headphones aren’t reachable now"
+    }
+  },
+  "texts": {
+    "about": "Input-rule words every front end shows verbatim (dashboard, popup, Android, Mac). tests/test_architecture.py checks each front end's sources contain each fixed part. {x} marks a value.",
+    "noise_dropped": "Noise change not sent: the headphones aren’t reachable now",
+    "noise_held_change": "applies when the change ends",
+    "noise_held_switch": "applies when the switch ends",
+    "noise_sending": "Setting level {level}…",
+    "queued_cancel": "Queued · cancel",
+    "next_connect": "Connects next",
+    "next_disconnect": "Disconnects next",
+    "next_here": "Moves here next",
+    "flight_connect": "Connecting…",
+    "flight_disconnect": "Disconnecting…"
   }
 }

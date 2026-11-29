@@ -12,7 +12,9 @@ TIMING=logging.getLogger('bose.timing')
 class _Redacted(logging.Filter):
     """Every bose.timing line leaves without Bluetooth addresses, whoever logs it."""
     def filter(self,record):
-        record.msg=redact(record.getMessage());record.args=None;return True
+        try:record.msg=redact(record.getMessage());record.args=None
+        except Exception:pass  # a bad format: the handler reports it, as without the filter
+        return True
 TIMING.addFilter(_Redacted())
 PRELUDE_TTL=5.0        # reuse an overview this young for connect/disconnect checks
 EXCLUDE_GRACE=5.0      # after one controller answered, wait this long at most for the rest
