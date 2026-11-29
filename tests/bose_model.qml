@@ -101,7 +101,9 @@ Item {
       check(got === r[4], "table schedule " + JSON.stringify(r) + " got " + got)
     })
     mm.destroy()
+    guarded("release_check", function() { runReleaseCheck(tables) })
   }
+  function guarded(what, f) { try { f() } catch (e) { check(false, what + ": " + e) } }
 
   // Instant input (docs/state-machines.md 5-6): queue, latest wins, cancel, noise held behind a switch, failure revert,
   // stale read, one request at a time toward the controller.
@@ -244,6 +246,96 @@ Item {
     im.destroy()
   }
 
+  // Release check (docs/state-machines.md 6b): every row of tables.release_check through the pure releaseCheck.
+  function runReleaseCheck(tables) {
+    var t = tables.release_check
+    const rm = modelComponent.createObject(harness) as BoseModel
+    t.rows.forEach(function(r) {
+      var devices = t.devices.map(function(k) { return {address: k, name: k, connected: r[1].indexOf(k) >= 0} })
+      var got = rm.releaseCheck(t.intents[r[0]], devices, r[2])
+      check(got.decision === r[3] && same(canon(got.body), canon(r[4])), "release_check " + JSON.stringify(r) + " got " + JSON.stringify(got))
+    })
+    check(same(canon(rm.releaseTexts), canon(t.texts)), "release_check texts: " + JSON.stringify(rm.releaseTexts))
+    rm.destroy()
+  }
+
+  // Bug fixes of the architecture cleanup: a cancelled Save is dropped, the helper-down view follows every request,
+  // an unverified noise reply is adopted and worded like a connect failure, an input that was not taken is put back.
+  function fixture() {
+    var f = {held: [], cur: overview([devs.pc, devs.phone]), down: false}
+    f.m = modelComponent.createObject(harness, {transport: function(method, path, body, done) {
+      if (f.down) { done({network: true, message: "The Bose helper on this PC isn't answering."}, null); return }
+      if (method === "POST") { f.held.push({path: path, body: body, done: done}); return }
+      done(null, f.cur)
+    }}) as BoseModel
+    f.answer = function(fn) { var h = f.held.shift(); f.m.ancLastStart = 0; h.done(null, fn ? fn(h.body) : {ok: true, verified: true, state: f.cur}) }
+    f.m.refresh()
+    return f
+  }
+  function runFixes() {
+    guarded("cancel save", fixCancelSave)
+    guarded("helper down", fixHelperDown)
+    guarded("noise reply", fixNoiseReply)
+    guarded("noise rejected", fixNoiseRejected)
+  }
+  function fixCancelSave() {
+    var f = fixture(), fm = f.m
+    fm.disconnectDevice(fm.deviceFor(devs.phone))
+    fm.saveRoles({pc: devs.pc}, null)
+    check(fm.rolesWanted !== null, "cancel save: kept while the change runs")
+    fm.cancelSave()
+    check(fm.rolesWanted === null && !fm.saving, "cancel save: dropped")
+    f.answer()
+    check(f.held.length === 0, "cancel save: nothing sent when the change ends: " + JSON.stringify(f.held.map(function(h) { return h.path })))
+    fm.destroy()
+  }
+  function fixHelperDown() {
+    var f = fixture(), fm = f.m
+    f.down = true
+    fm.disconnectDevice(fm.deviceFor(fm.devices[0].address))
+    check(fm.helperDown, "helper down: a change that gets no answer sets it")
+    check(fm.notice && fm.notice.text === fm.messages.errors.unreachable, "helper down: the change failure is worded: " + JSON.stringify(fm.notice))
+    f.down = false
+    fm.refresh()
+    check(!fm.helperDown, "helper down: an answer clears it")
+    f.down = true
+    fm.setNoise(3, true)
+    check(fm.helperDown && fm.anc.kind === "idle", "helper down: a noise write that gets no answer sets it")
+    f.down = false; fm.refresh()
+    check(!fm.helperDown, "helper down: cleared again")
+    f.down = true
+    fm.switchHere()
+    check(fm.helperDown, "helper down: Use here that gets no answer sets it")
+    f.down = false
+    fm.refresh()
+    fm.switchHere()
+    f.answer(function() { return {ok: true, verified: true, state: f.cur} })
+    check(!fm.helperDown, "helper down: Use here answered clears it")
+    fm.destroy()
+  }
+  function fixNoiseReply() {
+    var f = fixture(), fm = f.m
+    fm.setNoise(2, true)
+    f.answer(function() { var s = overview([devs.pc, devs.phone]); s.noise = {level: 5, enabled: true}; return {ok: true, verified: false, state: s} })
+    check(fm.snapshot.noise.level === 5 && fm.anc.kind === "idle", "noise unverified: the reply's state is adopted: " + JSON.stringify(fm.snapshot.noise))
+    check(fm.notice && fm.notice.tone === "error", "noise unverified: says so: " + JSON.stringify(fm.notice))
+    fm.ancLastStart = 0; fm.setNoise(4, true)
+    f.held.shift().done({network: true, message: "No answer from the Bose helper."}, null)
+    check(fm.notice && fm.notice.text === fm.messages.errors.unreachable, "noise failure: connect error text, not the raw message: " + JSON.stringify(fm.notice))
+    fm.ancLastStart = 0; fm.setNoise(4, true)
+    f.held.shift().done({timeout: true, message: "No answer from the Bose helper."}, null)
+    check(fm.notice && fm.notice.text === fm.messages.errors.timeout, "noise timeout: connect error text: " + JSON.stringify(fm.notice))
+    fm.destroy()
+  }
+  function fixNoiseRejected() {
+    var f = fixture(), fm = f.m, rejected = 0
+    fm.noiseRejected.connect(function() { rejected++ })
+    f.cur = overview([devs.pc, devs.phone]); f.cur.reachable = false; f.cur.cached = true; fm.refresh()
+    fm.setNoise(9, true)
+    check(rejected === 1 && fm.anc.kind === "idle" && fm.noiseShown.level === fm.snapshot.noise.level, "noise rejected: the verified value is re-asserted (signals " + rejected + ")")
+    fm.destroy()
+  }
+
   Component.onCompleted: Qt.callLater(function() {
     try { run() } catch (e) { console.log("FAIL omarchy contract: " + e + "\n" + e.stack); Qt.exit(1) }  // an exception must not hang the run
   })
@@ -284,6 +376,7 @@ Item {
     contract.scenarios.forEach(runScenario)
     runTables()
     runInstant()
+    guarded("fixes", runFixes)
     console.log((failures ? "FAIL" : "PASS") + " omarchy contract: " + contract.scenarios.length + " scenarios, " + checks + " checks, " + failures + " failures")
     Qt.exit(failures ? 1 : 0)
   }

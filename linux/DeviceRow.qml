@@ -9,7 +9,6 @@ Item {
   property string tag: ""
   property string kind: "laptop"
   property bool cached: false
-  property bool busy: false
   property bool selected: false      // waiting for a slot to replace
   property bool actionEnabled: false
   signal connectRequested()
@@ -66,7 +65,7 @@ Item {
     anchors.verticalCenter: parent.verticalCenter
     text: "Connect"
     variant: "accent"
-    busy: row.busy || row.selected
+    busy: row.selected
     enabled: row.actionEnabled
     onClicked: row.connectRequested()
   }
