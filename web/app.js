@@ -162,11 +162,13 @@ const anc={m:IDLE,lastStart:-1e9,timer:0,dragging:false}; // m: the noise writer
 let iq=IDLE;             // the intent queue (intents): written only by queueSend
 function queueSend(e){iq=intents(iq,e);}
 function queued(){return iq.kind==='queued'?iq.intent:null;}
+let rs=IDLE;             // the roles save (rolesSaver): written only by rolesSend
+function rolesSend(e){rs=rolesSaver(rs,e);renderSave();}
 
 
 // ---- Transport: Android bridge or fetch ----
-// Every request has a deadline, so a hung one can never hold the queue: a connection change may wait out a switch on the
-// controller (150 s), a noise write or a read answers in seconds.
+// One request function. Every request has a deadline, so a hung one can never hold the queue (docs/state-machines.md 6b
+// "Deadlines"). A rejection says why: e.timedOut (no answer in time), e.reply (the controller answered with an error body).
 const TIMED_OUT='Controller timed out. Refresh before trying again.';
 const DEADLINE={change:160000,noise:20000,read:30000,accept:15000,pollGrace:10000}; // a change may wait out a 150 s switch
 function deadlineFor(path,body){return path==='/api/override'?(body?.action==='noise'?DEADLINE.noise:DEADLINE.change):DEADLINE.read;}
@@ -191,6 +193,7 @@ function live(){return !!(state&&state.reachable&&!state.cached);}
 // A live check just ran and no controller could read the headset: the slots shown are only last known.
 function unreachable(){return !!(state&&state.cached&&state.checked);}
 function roles(){return (state&&state.roles)||{};}
+function roleWord(role){return role==='phone'?'phone':labels[role];}
 function roleOf(address){const r=roles();return roleIds.find(k=>r[k]===address);}
 function deviceIcon(d){const role=roleOf(d.address);if(role==='pc')return 'desktop';if(role==='phone')return 'phone';if(role==='mac')return 'laptop';const n=(d.name||'').toLowerCase();if(/\btv\b|television/.test(n))return 'tv';if(/phone|pixel|galaxy|iphone/.test(n))return 'phone';if(/mac|book|laptop/.test(n))return 'laptop';if(/\bpc\b|desktop/.test(n))return 'desktop';return 'device';}
 function deviceByAddress(a){return state?.devices?.find(d=>d.address===a);}
@@ -228,7 +231,6 @@ function render(){
  const dot=$('live-dot');
  dot.className=!state.cached&&reachable?'led':'led idle';
  const count=$('slot-count');const occupied=(state.devices||[]).filter(d=>d.connected).length;
-function roleWord(role){return role==='phone'?'phone':labels[role];}
  count.hidden=!(state.cached||reachable)||!(state.devices||[]).length||unreachable();
  headerStatus(`${occupied} of 2`);
  renderBattery(state.battery);
@@ -394,6 +396,7 @@ function requestNoise(level,enabled){
 function changeRunning(){return !!mut()||(stateMode()&&opRunning());}
 // The one scheduler: called whenever work ends or input arrives (machines: schedule, intents, noiser).
 function pump(){
+ if(rs.kind==='sending')return; // the settings write is alone toward the controller; its end pumps again
  for(let n=0;n<4;n++){
   const d=schedule({change:changeRunning(),noise:anc.m,intent:iq,live:live()});
   if(d==='hold-noise'){anc.m=noiser(anc.m,{type:'hold'});clearTimeout(anc.timer);renderNoise();return;}
@@ -401,7 +404,7 @@ function pump(){
   if(d==='drop-noise'){anc.m=noiser(anc.m,{type:'drop'});message(NOISE_DROPPED,true);render();return;}
   if(d==='intent'){const i=queued();queueSend({type:'release'});runIntent(i);if(changeRunning()||anc.m.kind==='sending')return;continue;}
   if(d==='noise')pumpNoise();
-  else if(d==='idle'&&refreshWanted){refreshWanted=false;refresh(true);}
+  else if(d==='idle'){if(rs.kind==='wanted')saveRolesNow();else if(refreshWanted){refreshWanted=false;refresh(true);}}
   return;
  }
 }
@@ -429,7 +432,7 @@ function adoptNoise(next){
 }
 // Every connection input goes through act: it runs at once when nothing else does, else it becomes the one queued intent
 // (latest wins; the same intent again cancels it), drawn as queued until the running work ends.
-function workRunning(){return changeRunning()||anc.m.kind==='sending';}
+function workRunning(){return changeRunning()||anc.m.kind==='sending'||rs.kind==='sending';}
 function act(intent){
  if(workRunning()){uiSend({type:'drop-choice'});queueSend({type:'hold',intent});render();return;}
  if(queued())queueSend({type:'cancel'});
@@ -894,7 +897,7 @@ $('settings').onclick=()=>{
  if(!state&&window.Android){Android.settings();return;}if(!state)return;
  $('role-fields').replaceChildren();
  for(const id of roleIds){const label=node('label','',labels[id]);label.htmlFor='role-'+id;const select=node('select');select.id='role-'+id;const empty=node('option','','Not identified');empty.value='';select.append(empty);for(const d of state.devices||[]){const option=node('option','',d.name);option.value=d.address;select.append(option);}select.value=roles()[id]||'';$('role-fields').append(label,select);}
- $('native-settings').hidden=!window.Android;$('open-window').hidden=!(popover||window.webkit?.messageHandlers?.boseOpenWindow);$('settings-dialog').showModal();reportSize();
+ $('native-settings').hidden=!window.Android;$('open-window').hidden=!(popover||window.webkit?.messageHandlers?.boseOpenWindow);rolesError('');renderSave();$('settings-dialog').showModal();reportSize();
 };
 // Save devices (machine 7): shown at once, sent alone (after any change or noise write), failure kept inside the dialog.
 function renderSave(){
@@ -915,7 +918,7 @@ async function saveRolesNow(){
 }
 $('native-settings').onclick=()=>Android.settings();
 $('open-window').onclick=()=>{$('settings-dialog').close();window.webkit?.messageHandlers?.boseOpenWindow?.postMessage(null);};
-$('settings-dialog').addEventListener('close',()=>reportSize());
+$('settings-dialog').addEventListener('close',()=>{rolesSend({type:'drop'});reportSize();});
 
 ridges.set(null);syncControls();
 (async()=>{
