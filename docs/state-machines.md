@@ -226,6 +226,12 @@ request is open. The queueing happens in the front-end machines; the backend is 
     still serializes it behind the switch lock.
 - **Failure:** a released intent fails like any change. It reverts to the verified state and shows the error. While a
   released intent runs, the status line keeps the result of the work before it.
+- **Release check, one table (2026-11-30):** `release_check` in `tests/machine-tables.json` is the decision a released
+  intent takes (run, already connected, already disconnected, busy: ask, unreachable: send nothing) with its status
+  words. Each front end has it as one pure function (`releaseCheck`, `Machines.releaseCheck`, `BoseReleaseCheck`) that
+  runs every row. The table caught the Mac refusing a queued Move to (a `switch` intent has a target, no address) as
+  unreachable. The input words every front end shows are the table's `texts`; `tests/test_architecture.py` checks each
+  front end carries them.
 
 Tests:
 - `tests/machine-tables.json`: the `intents` and `schedule` tables, run against both front ends.
@@ -275,6 +281,15 @@ It talks to the old `/api/overview` and `/api/switch` endpoints, not `/api/state
   keeps `rolesWanted` ("Saves after the change", dotted) and sends `/api/roles` once the change ends, never alongside
   it. The `changes` counter also moves when a change ends, so a read sent during a change is dropped.
   `tests/render_popup.qml` renders both looks (scenes `refresh` and `save`).
+- **Done 2026-11-30:**
+  - Leaving settings (Cancel, Escape, the Settings button, closing the popup) drops a Save kept for after the work;
+    before, it was still sent later.
+  - The helper-down view follows every request: a network failure (no answer from the helper) sets it at once, any
+    answer clears it, a timeout leaves it. Before, only reads set it.
+  - A noise reply carrying `state` is adopted even when unverified, and noise failures use the connection changes'
+    error text. A noise input that cannot be taken says so and puts the slider back on the verified value.
+  - While a noise write is in flight the readout says "Setting level N…" (or "Turning off…") with a pulsing dot, as on
+    the dashboard; before, the popup had no sending cue.
 - The popup still reads `/api/overview`, not `/api/state`: it is the PC's own controller on loopback and gets each
   change's verified state in the reply. Following `/api/state` would be a separate rewrite with no gap left to close.
 
@@ -333,10 +348,17 @@ skipped while changing, and `menuMessage` stayed until the next refresh succeede
   without a replace, headset unreachable: it says so and sends nothing).
 - **Noise:** held behind a change ("Level n · applies when the change ends"), then sent 250 ms apart, newest value
   last; a value equal to the verified one is skipped; failure reverts and says so.
-- **Refresh during work** shows "Refreshing after the change…" and reads once the scheduler is idle; `changes` moves
-  when a change starts and ends, so a read sent during it is dropped.
+- **Refresh and re-reads (2026-11-30):** a read dropped as stale, a failed change, and a change that returned no state
+  each set `refreshWanted`, and so does a Refresh click while a read or work runs. "Refreshing after the change…"
+  shows and `pump` sends one read when idle; `changes` moves when a change starts and ends, so a read sent during it is
+  dropped. `BoseRefreshWanted` (`Machines.h`) decides, with unit cases. Before, a dropped read and a failed change
+  left the menu on the old state until the next open, and a Refresh click during a read was ignored.
+- **Deadlines:** changes and Use here 160 s, noise 20 s, reads 30 s (`BoseChangeDeadline`, `BoseNoiseDeadline`,
+  `BoseReadDeadline`). Before, every POST had 160 s, so a hung noise write held the scheduler that long.
+- **Failure text:** only Use on this Mac failures end in "· tap to retry".
 - **Result line:** any new input clears it; it expires after 8 s (success) or 30 s (error).
-- **Tests:** `tests/mac/MachinesTest.m` runs the shared tables and release-check cases (117 checks) on macOS;
+- **Tests:** `tests/mac/MachinesTest.m` runs the shared tables, `release_check` included, and `BoseRefreshWanted` (142
+  checks) on macOS;
   `tests/test_mac_contract.py` compiles and runs it there and keeps the static checks on Linux. The menu glue
   (timers, drawing) is covered by the compile only: the installed app was not replaced or run.
 
@@ -357,7 +379,9 @@ skipped while changing, and `menuMessage` stayed until the next refresh succeede
 - **15. Discovery window:** `discovery_restore` set means the window is open. It has one writer under
   `discovery_lock`, and a timer restores the setting.
 - **16. Caches:** `probes` are in-flight futures that are reused, `last_overview` is a TTL cache and `ident_ok` is a
-  handshake cache. None of these is a phase.
+  handshake cache. None of these is a phase. **Fixed 2026-11-30:** the noise fast path's "this controller reaches the
+  headset" (`cache` set, `last_error` None) outlived a failed local write, so every next write tried the dead link
+  first; the failure now sets `last_error` (the Python twin of Android's `LOCAL_OK`, 8).
 - **17. Dashboard refresh:** a two-state `refreshing` toggle, plus `refreshWanted` since 2026-11-17 (a press during
   work reads once it ends and keeps the work's result line). **Fixed race:** in overview mode (the Android in-app page
   and older controllers), a refresh sent before a Connect or Disconnect could land afterwards and undo the verified
