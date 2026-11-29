@@ -168,15 +168,19 @@ function queued(){return iq.kind==='queued'?iq.intent:null;}
 // Every request has a deadline, so a hung one can never hold the queue: a connection change may wait out a switch on the
 // controller (150 s), a noise write or a read answers in seconds.
 const TIMED_OUT='Controller timed out. Refresh before trying again.';
-function deadlineFor(path,data){return path==='/api/override'&&data?.action!=='noise'?160000:path==='/api/override'?20000:30000;}
+const DEADLINE={change:160000,noise:20000,read:30000,accept:15000,pollGrace:10000}; // a change may wait out a 150 s switch
+function deadlineFor(path,body){return path==='/api/override'?(body?.action==='noise'?DEADLINE.noise:DEADLINE.change):DEADLINE.read;}
 let seq=0;const bridgeCalls=new Map();
 window.finishRequest=(id,json)=>{const p=bridgeCalls.get(id);if(p){bridgeCalls.delete(id);p.resolve(JSON.parse(json));}};
-function api(path,data,ms=deadlineFor(path,data)){
- if(window.Android){return new Promise((resolve,reject)=>{const id=String(++seq);const timer=setTimeout(()=>{bridgeCalls.delete(id);reject(new Error(TIMED_OUT));},ms);bridgeCalls.set(id,{resolve:r=>{clearTimeout(timer);if(r.error)reject(new Error(r.error));else resolve(r);}});Android.request(id,path,data?JSON.stringify(data):'');});}
- const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),ms);
- return fetch(path,{method:data?'POST':'GET',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined,signal:abort.signal})
-  .then(async r=>{const d=await r.json();if(!r.ok||d.error)throw new Error(d.error||'Request failed');return d;})
-  .catch(e=>{throw e.name==='AbortError'?new Error(TIMED_OUT):e;}).finally(()=>clearTimeout(timer));
+function failure(message,extra){return Object.assign(new Error(message),extra);}
+function request(path,{body,timeout=deadlineFor(path,body)}={}){
+ if(window.Android){return new Promise((resolve,reject)=>{const id=String(++seq);const timer=setTimeout(()=>{bridgeCalls.delete(id);reject(failure(TIMED_OUT,{timedOut:true}));},timeout);
+  bridgeCalls.set(id,{resolve:r=>{clearTimeout(timer);if(r.error)reject(failure(r.error,{reply:r}));else resolve(r);}});const json=body?JSON.stringify(body):'';
+  if(path==='/api/switch'&&body&&typeof Android.switchHere==='function')Android.switchHere(id,json);else Android.request(id,path,json);});}
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),timeout);
+ return fetch(path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},cache:body?undefined:'no-store',body:body?JSON.stringify(body):undefined,signal:abort.signal})
+  .then(async r=>{const d=await r.json().catch(()=>null);if(!r.ok||!d||d.error)throw failure(d?.error||'Request failed',{status:r.status,reply:d});return d;})
+  .catch(e=>{throw e.name==='AbortError'?failure(TIMED_OUT,{timedOut:true}):e;}).finally(()=>clearTimeout(timer));
 }
 
 // ---- Small helpers ----
@@ -407,10 +411,10 @@ function pumpNoise(){
  if(wait>0){clearTimeout(anc.timer);anc.timer=setTimeout(pump,wait);return;}
  const v=anc.m.queued;anc.m=noiser(anc.m,{type:'send'});anc.lastStart=performance.now();renderNoise();syncControls();
  let ok=false;
- api('/api/override',{action:'noise',level:v.level,enabled:v.enabled}).then(async r=>{
+ request('/api/override',{body:{action:'noise',level:v.level,enabled:v.enabled}}).then(async r=>{
   if(r.state)adoptNoise(r.state);
   if(!r.ok||!r.verified)throw new Error(r.message||r.error||'The headset didn’t confirm the noise setting. Refresh before trying again.');
-  if(!r.state)adopt(await api('/api/overview'));
+  if(!r.state)adopt(await request('/api/overview'));
   ok=true;if(!anc.m.queued)message(r.message||'Noise cancellation updated');
  }).catch(e=>{clearTimeout(anc.timer);message(e.message,true);})
  .finally(()=>{anc.m=noiser(anc.m,{type:ok?'ok':'fail'});render();pump();});
@@ -451,11 +455,11 @@ async function performNow(data,fromQueue){
  const opener=choosingAddr();mutations++;uiSend({type:'start',...body});if(!fromQueue)message('');render();
  data=body;
  try{
-  const r=await api('/api/override',data);
+  const r=await request('/api/override',{body:data});
   if(r.state)adopt(r.state);
   if(!r.ok||!r.verified)throw new Error(r.message||r.error||'The headset didn’t confirm the change. Refresh before trying again.');
   if(data.action==='connect'){const i=data.replace?slotOrder.indexOf(data.replace):slotOrder.indexOf(null);if(i>=0)slotOrder[i]=data.address;}
-  if(!r.state)adopt(await api('/api/overview'));
+  if(!r.state)adopt(await request('/api/overview'));
   message(r.message||(data.action==='connect'?`${nameOf(data.address)} connected`:`${nameOf(data.address)} disconnected`));
  }catch(e){message(e.message,true);}
  finally{mutations++;uiSend({type:'settled'});render();pump();if(opener)focusRow(opener);}
@@ -484,12 +488,7 @@ function hereAddress(){return state?roles()[state.here]:null;}
 function switchSource(){return window.Android?'android-app':state?.here==='mac'?'mac-popover':'web';}
 // Resolves with the controller's reply whatever its outcome; busy and error replies are answers, not exceptions.
 function switchCall(body){
- if(window.Android)return new Promise(resolve=>{const id=String(++seq);const timer=setTimeout(()=>{bridgeCalls.delete(id);resolve({ok:false,error_key:'timeout'});},160000);
-  bridgeCalls.set(id,{resolve:r=>{clearTimeout(timer);resolve(r);}});const json=JSON.stringify(body);
-  if(typeof Android.switchHere==='function')Android.switchHere(id,json);else Android.request(id,'/api/switch',json);});
- const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),160000);
- return fetch('/api/switch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:abort.signal}).then(r=>r.json())
-  .catch(e=>({ok:false,error_key:e.name==='AbortError'?'timeout':'unreachable'})).finally(()=>clearTimeout(timer));
+ return request('/api/switch',{body,timeout:DEADLINE.change}).catch(e=>e.reply||{ok:false,error_key:e.timedOut?'timeout':'unreachable'});
 }
 function useHere(replace){
  if(stateMode())return startSwitch(ST.here,replace);
@@ -506,7 +505,7 @@ async function useHereNow(replace,label,fromQueue){
  const r=await switchCall(body);
  mutations++;uiSend(r&&r.busy?{type:'busy',slots:r.slots}:{type:'settled'});
  if(r&&r.ok&&r.verified){
-  if(r.state)adopt(r.state);else try{adopt(await api('/api/overview'));}catch(e){}
+  if(r.state)adopt(r.state);else try{adopt(await request('/api/overview'));}catch(e){}
   const i=replace?slotOrder.indexOf(replace):slotOrder.indexOf(null);if(i>=0&&!slotOrder.includes(here))slotOrder[i]=here;
   message(MSG.ok);
  }else if(r&&r.busy)message('');
@@ -538,7 +537,7 @@ async function refresh(deferred){
  if(refreshing)return;
  if(workRunning()||queued()){refreshWanted=true;syncControls();return;}
  refreshing=true;uiSend({type:'drop-choice'});syncControls();const gen=mutations;
- try{const next=await api('/api/overview');if(gen===mutations)adopt(next);if(deferred!==true||unreachable())message(unreachable()?'No controller can reach the headset right now. Connect it to a phone, PC or Mac in Bluetooth settings, then refresh.':'',unreachable()?'info':false);}catch(e){message(e.message,true);}
+ try{const next=await request('/api/overview');if(gen===mutations)adopt(next);if(deferred!==true||unreachable())message(unreachable()?'No controller can reach the headset right now. Connect it to a phone, PC or Mac in Bluetooth settings, then refresh.':'',unreachable()?'info':false);}catch(e){message(e.message,true);}
  finally{refreshing=false;render();if(!state)syncControls();}
 }
 
@@ -559,18 +558,9 @@ function rid(){return Math.random().toString(36).slice(2,10);}
 // `boot` names the controller run that `after` counts in: a restarted controller (seq from 0 again) answers at once.
 async function fetchState(after,wait,boot){
  const q=after==null?'':`?after=${after}&wait=${wait}`+(boot?`&boot=${encodeURIComponent(boot)}`:'');
- // The long-poll waits up to `wait` s on the controller; 10 s more means the link is gone (retried with backoff).
- const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),((wait||0)+10)*1000);
- const r=await fetch('/api/state'+q,{cache:'no-store',signal:abort.signal}).finally(()=>clearTimeout(timer));
- if(r.status===404)return null;
- if(!r.ok)throw new Error('state '+r.status);
- return r.json();
-}
-// The switch POST answers at once (an operation is accepted or refused); 15 s means the controller is not answering.
-async function postJSON(path,body,ms=15000){
- const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),ms);
- try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:abort.signal});return await r.json();}
- catch(e){return null;}finally{clearTimeout(timer);}
+ // The long-poll waits up to `wait` s on the controller; the grace after it means the link is gone (retried with backoff).
+ try{return await request('/api/state'+q,{timeout:(wait||0)*1000+DEADLINE.pollGrace});}
+ catch(e){if(e.status===404)return null;throw e.status?new Error('state '+e.status):e;}
 }
 function enterState(s){linkSend('snapshot');applySnap(s);follow();setInterval(tick,1000);}
 async function follow(){
@@ -800,20 +790,22 @@ async function startSwitchNow(target,replace,fromQueue){
  tapSend({type:'tap',tap:{target,phase:'reading',started_at:serverNow(),source:switchSource(),steps:[{name:'reading',label:STEP.reading,state:'active',since:serverNow()}],result:null}});
  render();
  const body={source:switchSource(),request_id:rid(),target};if(replace)body.replace=replace;
- const r=await postJSON('/api/switch',body);
- if(r&&r.operation){tapSend({type:'answered'});ST.snap=foldAccepted(ST.snap,ST.seq,r);}
- else if(!r||r.accepted!==true){const text=r?.error||MSG.errors.unreachable;tapSend({type:'refused',fail:{target,started_at:serverNow(),at:serverNow(),steps:[],result:{ok:false,text,seconds:0}}});}
+ // The accepting POST answers at once: an operation is accepted or refused; no answer in time is a timeout, not a refusal.
+ const r=await request('/api/switch',{body,timeout:DEADLINE.accept}).catch(e=>e.reply||{accepted:false,error_key:e.timedOut?'timeout':'unreachable'});
+ if(r.operation){tapSend({type:'answered'});ST.snap=foldAccepted(ST.snap,ST.seq,r);}
+ else if(r.accepted!==true){const text=r.error||MSG.errors[r.error_key]||MSG.errors.unreachable;tapSend({type:'refused',fail:{target,started_at:serverNow(),at:serverNow(),steps:[],result:{ok:false,text,seconds:0}}});}
  else tapSend({type:'answered'});
  render();pump();
 }
-async function cancelSwitch(){await postJSON('/api/switch/cancel',{source:switchSource()});}
+// A cancel the controller refuses or does not answer is said in the status line (the operation keeps running).
+async function cancelSwitch(){try{const r=await request('/api/switch/cancel',{body:{source:switchSource()},timeout:DEADLINE.accept});if(r.ok===false)throw failure(r.error||'The controller didn’t cancel the switch',{reply:r});}catch(e){message(e.timedOut?MSG.errors.timeout:e.reply?e.message:MSG.errors.unreachable,true);}}
 async function refreshState(){
  // A fresh headset read: the controller folds it into the state the long-poll delivers. A press while work runs reads
  // once it ends (pump).
  if(refreshing)return;
  if(workRunning()||queued()){refreshWanted=true;syncControls();return;}
  refreshing=true;syncControls();
- try{await api('/api/overview');}catch(e){message(e.message,true);}finally{refreshing=false;syncControls();}
+ try{await request('/api/overview');}catch(e){message(e.message,true);}finally{refreshing=false;syncControls();}
 }
 function tick(){
  if(!stateMode()||!ST.snap)return;
@@ -902,7 +894,23 @@ $('settings').onclick=()=>{
  for(const id of roleIds){const label=node('label','',labels[id]);label.htmlFor='role-'+id;const select=node('select');select.id='role-'+id;const empty=node('option','','Not identified');empty.value='';select.append(empty);for(const d of state.devices||[]){const option=node('option','',d.name);option.value=d.address;select.append(option);}select.value=roles()[id]||'';$('role-fields').append(label,select);}
  $('native-settings').hidden=!window.Android;$('open-window').hidden=!(popover||window.webkit?.messageHandlers?.boseOpenWindow);$('settings-dialog').showModal();reportSize();
 };
-$('save-roles').onclick=async()=>{const next={};for(const id of roleIds)if($('role-'+id).value)next[id]=$('role-'+id).value;try{await api('/api/roles',{roles:next});$('settings-dialog').close();await refresh();}catch(e){message(e.message,true);}};
+// Save devices (machine 7): shown at once, sent alone (after any change or noise write), failure kept inside the dialog.
+function renderSave(){
+ const b=$('save-roles'),wanted=rs.kind==='wanted',sending=rs.kind==='sending';
+ b.classList.toggle('queued',wanted);b.setAttribute('aria-busy',String(sending));
+ b.replaceChildren(...(wanted?[node('span','ring'),node('span','','Saves after the change')]:[node('span','',sending?'Saving…':'Save devices')]));
+}
+function rolesError(text){$('roles-error').textContent=text||'';}
+$('save-roles').onclick=()=>{const next={};for(const id of roleIds)if($('role-'+id).value)next[id]=$('role-'+id).value;rolesError('');rolesSend({type:'save',roles:next});pump();};
+async function saveRolesNow(){
+ rolesSend({type:'send'});
+ try{
+  await request('/api/roles',{body:{roles:rs.roles}});
+  rolesSend({type:'done'});const dialog=$('settings-dialog');if(dialog.open)dialog.close();
+  message('Controller settings saved');refresh(true);
+ }catch(e){rolesSend({type:'fail'});if($('settings-dialog').open)rolesError(e.message);else message(e.message,true);}
+ pump();
+}
 $('native-settings').onclick=()=>Android.settings();
 $('open-window').onclick=()=>{$('settings-dialog').close();window.webkit?.messageHandlers?.boseOpenWindow?.postMessage(null);};
 $('settings-dialog').addEventListener('close',()=>reportSize());
