@@ -48,6 +48,7 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
  NSDictionary *info=[[NSBundle mainBundle] infoDictionary];
  self.noiseM=BoseIdle();self.intentM=BoseIdle();
+ // Never used for scanning: creating it makes this app (not its Python helper child) the process macOS shows the Bluetooth permission prompt for (7ba4b65, Info.plist NSBluetooth*UsageDescription).
  self.bluetooth=[[CBCentralManager alloc] initWithDelegate:self queue:nil options:@{CBCentralManagerOptionShowPowerAlertKey:@NO}];
  self.server=[[NSTask alloc] init];self.server.executableURL=[NSURL fileURLWithPath:info[@"BosePython"]];self.server.arguments=@[info[@"BoseController"],@"--config",info[@"BoseConfig"]];
  NSMutableDictionary *environment=[[[NSProcessInfo processInfo] environment] mutableCopy];environment[@"BOSE_PARENT_PID"]=[NSString stringWithFormat:@"%d",getpid()];self.server.environment=environment;
