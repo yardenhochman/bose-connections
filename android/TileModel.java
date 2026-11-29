@@ -25,7 +25,8 @@ final class TileModel {
   void openPanel();
  }
  static final String NOISE_DROPPED="Noise change not sent: the headphones aren’t reachable now";
- static final long NOISE_GAP_MS=250,NOTE_OK_MS=8000,NOTE_ERROR_MS=30000;
+ static final long NOISE_GAP_MS=250,NOTE_OK_MS=8000,NOTE_ERROR_MS=30000,CHANGE_MS=160000,NOISE_MS=20000,READ_MS=30000; // request deadlines (state-machines 6b)
+ static final String TIMED_OUT="Controller timed out";
  final Host host;
  JSONObject snapshot=new JSONObject();
  JSONObject ui=Machines.IDLE;      // interact: written only by uiSend
@@ -37,6 +38,14 @@ final class TileModel {
  String notice="";boolean noticeError=false;
  String tileNote="";long tileNoteUntil=0;Object noteTimer,gapTimer;
  TileModel(Host host){this.host=host;}
+
+ /** host.request with its deadline: a request that misses it fails like any other, and its late answer is ignored. A
+  change fails with the contract timeout (a keyed reply); a noise write or read with TIMED_OUT as the transport error. */
+ void request(String path,JSONObject body,long limitMs,Reply reply){
+  final boolean[] over={false};final Object[] timer=new Object[1];
+  timer[0]=host.later(()->{over[0]=true;if(limitMs==CHANGE_MS)reply.done(ev("ok",false,"error_key","timeout","error",Switcher.text("timeout")),null);else reply.done(null,TIMED_OUT);},limitMs);
+  host.request(path,body,(json,error)->{if(over[0])return;host.cancel(timer[0]);reply.done(json,error);});
+ }
 
  // ---- Machines ----
  void uiSend(JSONObject e){ui=Machines.interact(ui,e);}
@@ -152,7 +161,7 @@ final class TileModel {
   if(reading)return;
   if(workRunning()||queued()!=null){refreshWanted=true;host.changed();return;}
   refreshWanted=false;reading=true;final int gen=changes;host.changed();
-  host.request("/api/overview",null,(json,error)->{
+  request("/api/overview",null,READ_MS,(json,error)->{
    reading=false;lastRead=host.now();
    if(json!=null&&gen==changes&&!workRunning())snapshot=json;
    if(error!=null&&(notice.isEmpty()||!deferred))say(error,true);
@@ -189,7 +198,7 @@ final class TileModel {
   host.changed();
   JSONObject data=ev("action",body.optString("action"),"address",body.optString("address"),"source","android-tile");
   if(!Machines.str(body,"replace").isEmpty())Machines.put(data,"replace",Machines.str(body,"replace"));
-  host.request("/api/override",data,(json,error)->{
+  request("/api/override",data,CHANGE_MS,(json,error)->{
    changes++;uiSend(ev("type","settled"));
    if(json!=null&&json.optBoolean("ok")&&json.optBoolean("verified")){
     JSONObject state=json.optJSONObject("state");if(state!=null){snapshot=state;lastRead=host.now();}
@@ -204,7 +213,7 @@ final class TileModel {
   uiSend(ev("type","start","action","connect","address",hereAddress(),"replace",replace.isEmpty()?null:replace,"label",label.isEmpty()?null:label,"here",true));
   host.changed();
   JSONObject body=replace.isEmpty()?new JSONObject():ev("replace",replace);
-  host.request("/api/switch",body,(json,error)->{
+  request("/api/switch",body,CHANGE_MS,(json,error)->{
    changes++;
    boolean busy=json!=null&&json.optBoolean("busy");
    uiSend(busy?ev("type","busy","slots",json.optJSONArray("slots")==null?new JSONArray():json.optJSONArray("slots")):ev("type","settled"));
@@ -222,7 +231,7 @@ final class TileModel {
   noiseSend(ev("type","send"));
   if(verified!=null&&verified.optBoolean("enabled")==v.optBoolean("enabled")&&(!v.optBoolean("enabled")||verified.optInt("level")==v.optInt("level"))){noiseSend(ev("type","ok"));drain();return;} // already so
   ancLastStart=host.now();changes++;host.changed();
-  host.request("/api/override",ev("action","noise","level",v.optInt("level"),"enabled",v.optBoolean("enabled")),(json,error)->{
+  request("/api/override",ev("action","noise","level",v.optInt("level"),"enabled",v.optBoolean("enabled")),NOISE_MS,(json,error)->{
    changes++;
    boolean ok=json!=null&&json.optBoolean("ok")&&json.optBoolean("verified");
    if(ok)mergeNoise(json);
