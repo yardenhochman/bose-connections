@@ -120,3 +120,16 @@ class AndroidSource(unittest.TestCase):
   self.assertIn('foreground();return START_STICKY',relay)  # every startForegroundService call is answered
 
 if __name__=='__main__':unittest.main()
+
+
+class ContractTiming(unittest.TestCase):
+  """The switch timing of tests/switch-contract.json rules, read from the Java sources (no JDK needed)."""
+  def test_java_timing_constants_follow_the_contract(self):
+    import re
+    root=Path(__file__).resolve().parents[1];rules=json.loads((root/'tests/switch-contract.json').read_text())['rules']
+    java=(root/'android/Core.java').read_text()+(root/'android/Switcher.java').read_text()
+    def const(name):return int(re.search(rf'\b{name}=(\d+)',java).group(1))
+    for name,key,scale in (('PRELUDE_TTL_MS','prelude_ttl_seconds',1000),('POLL_MS','poll_seconds',1000),('DISCONNECT_WAIT_MS','disconnect_wait_seconds',1000),
+                           ('CONNECT_WAIT_MS','connect_wait_seconds',1000),('EXCLUDE_GRACE_MS','exclude_grace_seconds',1000),('RESEND_MIN_MS','resend_min_seconds',1000),
+                           ('DEADLINE_MS','deadline_seconds',1000),('BMAP_CHANNEL','rfcomm_channel',1)):
+      self.assertEqual(const(name),round(rules[key]*scale),name)

@@ -324,12 +324,28 @@ checked `mutating` but not `switching`, so an ANC write could run during a switc
 - **Checked on an emulator** (preview build, headless, never the phone): offer, in flight with a held value, queued,
   and the queued tile, light and dark.
 
+- **Done 2026-11-30:**
+  - The model gives every request its own deadline (changes and Use here 160 s, noise 20 s, reads 30 s). A request that
+    misses it fails like any other (reverts, says so, re-reads once) and its late answer is ignored. A change shows the
+    contract timeout text; a noise write or read shows "Controller timed out". Before, `Host.request` had none and a
+    stuck request kept `ui` in `mutating`.
+  - A failure shows the contract text of the reply's `error_key`, else the raw `error`.
+  - A read that ends starts the deferred read if one was wanted. Before, a change that failed during a read lost it.
+  - The release check is `Machines.releaseCheck`, run against `release_check`.
+
 ## 8. Android core and switcher
 
 - **Fixed (9920bdf): `LOCAL_OK` outlived the link.** It was set by a good read and cleared only by a failed overview
   probe. After the link dropped, every noise write still tried Bluetooth first, and `fullState` marked the phone as a
   reachable controller in a peer's reply. `open()` now clears it with `IDENT_OK`. `tests/android/CoreTest.java` runs
   `Core` in the JVM with stub Android types (`tests/android/shim/android`) and failed before the fix.
+- **Fixed 2026-11-30:** a connect or disconnect acknowledgement cut short is unconfirmed, like none: verified by reading,
+  never resent (as `protocol.py`). Before, "Incomplete Bluetooth response" failed the change without a read-back.
+- **Fixed 2026-11-30:** the last overview and its age are one value (`Core.LAST`, read through `reusable`); before,
+  `fullState` updated the content but not the time, so the 5 s reuse window was wrong. Denying Bluetooth access now
+  says it is needed.
+- The switch timing (`PRELUDE_TTL_MS`, waits, `RESEND_MIN_MS`, `DEADLINE_MS`, channel) is asserted against the
+  contract's `rules` (`tests/test_android_contract.py` `ContractTiming`), as the Python constants are.
 - **Left: the switch loop's attempt state** (up to 3 passes, a resend only with at least 30 s left) is a loop counter
   with one writer, the mirror of the Python switch algorithm (13). `SwitcherTest` covers every contract scenario plus
   14 cases; a table would add risk without changing anything a front end sees.
