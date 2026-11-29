@@ -40,6 +40,10 @@ class MacContract(unittest.TestCase):
   self.assertIn('BoseChangeDeadline=160,BoseNoiseDeadline=20,BoseReadDeadline=30',flat)  # docs/state-machines.md 6b
   self.assertGreater(160,CONTRACT['rules']['deadline_seconds'])  # above the contract's, so the controller's own timeout reply arrives first
   self.assertEqual(flat.count('deadline:BoseChangeDeadline'),2);self.assertEqual(flat.count('deadline:BoseNoiseDeadline'),1);self.assertEqual(flat.count('deadline:BoseReadDeadline'),2)
+ def test_only_switch_failures_say_tap_to_retry(self):
+  flat=SOURCE.replace(' ','')
+  self.assertEqual(flat.count('retry:YES]'),1);self.assertEqual(flat.count('retry:NO]'),2)  # Use on this Mac retries; noise and override rows have nothing to tap
+  self.assertIn('retry?[textstringByAppendingString:BoseRetryHint]:text',flat)
  def test_existing_device_items_kept(self):
   for token in ('deviceClicked:','@"/api/override"','Noise cancellation','Open full window'):self.assertIn(token,SOURCE)
  def test_brackets_balance(self):

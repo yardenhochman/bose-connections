@@ -256,12 +256,12 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
 }
 - (void)refreshClicked:(id)sender {[self say:nil error:NO];[self rebuildMenu];[self refreshMenu];}
 - (void)openDashboard:(id)sender {[self.popover performClose:nil];[self showWindow];}
-- (NSString *)failureText:(NSDictionary *)json error:(NSString *)error {
+- (NSString *)failureText:(NSDictionary *)json error:(NSString *)error retry:(BOOL)retry {
  NSDictionary *texts=@{@"unreachable":BoseErrUnreachable,@"timeout":BoseErrTimeout,@"unverified":BoseErrUnverified,@"keep_one":BoseErrKeepOne,@"no_audio":BoseErrNoAudio,@"audio_not_moved":BoseErrAudioNotMoved,@"forgotten":BoseErrForgotten};
  NSString *key=json[@"error_key"];NSString *text=[key isKindOfClass:[NSString class]]?texts[key]:nil;
  if(!text&&[json[@"error_key"] isEqual:@"busy"])text=BoseBusy;
  if(!text)text=[error containsString:@"timed out"]?BoseErrTimeout:BoseErrUnreachable;
- return [text stringByAppendingString:BoseRetryHint];
+ return retry?[text stringByAppendingString:BoseRetryHint]:text;
 }
 // Every connection input goes through act: it runs at once when nothing else does, else it becomes the one queued intent
 // (latest wins, the same click again cancels it) until the running work ends and pump releases it.
@@ -315,7 +315,7 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
   if(state&&self.snapshot&&![state[@"devices"] count]){NSMutableDictionary *merged=[self.snapshot mutableCopy];if(state[@"noise"])merged[@"noise"]=state[@"noise"];if(state[@"battery"]&&state[@"battery"]!=[NSNull null])merged[@"battery"]=state[@"battery"];self.snapshot=merged;}
   else if(state)self.snapshot=state;
   self.changes++;BOOL ok=!error&&[json[@"ok"] boolValue]&&[json[@"verified"] boolValue];
-  if(!ok)[self say:[self failureText:json error:error] error:YES];
+  if(!ok)[self say:[self failureText:json error:error retry:NO] error:YES];
   else if(!BoseValue(self.noiseM,@"queued"))[self say:@"Noise cancellation updated" error:NO];
   self.noiseM=BoseNoiser(self.noiseM,@{@"type":ok?@"ok":@"fail"});
   [self rebuildMenu];
@@ -333,7 +333,7 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
   if(state)self.snapshot=state;
   if([json[@"ok"] boolValue]&&[json[@"verified"] boolValue])[self say:BoseOk error:NO];
   else if([json[@"busy"] boolValue]){[self say:BoseBusy error:YES];self.busySlots=[json[@"slots"] isKindOfClass:[NSArray class]]?json[@"slots"]:nil;}
-  else [self say:[self failureText:json error:error] error:YES];
+  else [self say:[self failureText:json error:error retry:YES] error:YES];
   [self rebuildMenu];
   [self pump];
   if(!state&&![json[@"busy"] boolValue]&&![self workRunning])[self refreshMenu];
@@ -352,7 +352,7 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
   self.changing=NO;self.changes++;self.pending=nil;
   NSDictionary *state=[json[@"state"] isKindOfClass:[NSDictionary class]]?json[@"state"]:nil;
   if(state)self.snapshot=state;
-  if(error||![json[@"ok"] boolValue]||![json[@"verified"] boolValue])[self say:[self failureText:json error:error] error:YES];
+  if(error||![json[@"ok"] boolValue]||![json[@"verified"] boolValue])[self say:[self failureText:json error:error retry:NO] error:YES];
   [self rebuildMenu];
   [self pump];
   if(!state&&!error&&![self workRunning])[self refreshMenu];
