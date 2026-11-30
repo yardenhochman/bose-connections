@@ -80,6 +80,9 @@ def bluez_adapter(adapter):
     if not adapter.startswith('hci') or not adapter[3:].isdigit():raise ValueError('Invalid BlueZ adapter')
     return '/org/bluez/'+adapter
 def bluez_device(adapter,address):return bluez_adapter(adapter)+'/dev_'+address.upper().replace(':','_')
+def bluez_linked(path,timeout=4):
+    """Device1.Connected of a BlueZ device: this PC's own link to it. Raises when busctl cannot answer."""
+    return subprocess.run(['busctl','get-property','org.bluez',path,'org.bluez.Device1','Connected'],capture_output=True,text=True,timeout=timeout,check=True).stdout.strip()=='b true'
 def clean_id(value):
     """A request id cut down to the allowed pattern (an older phone sends 36-char UUIDs), or None."""
     value=re.sub(r'[^A-Za-z0-9_-]','',value)[:32] if isinstance(value,str) else '';return value or None
@@ -110,7 +113,9 @@ class Audio:
     def bluez(self,method,*args,timeout=4):
         code,_,err=self.run(['busctl',f'--timeout={timeout}','call','org.bluez',self.path,'org.bluez.Device1',method,*args],timeout+2)
         return '' if code==0 else err or 'failed'
-    def linked(self):return self.run(['busctl','get-property','org.bluez',self.path,'org.bluez.Device1','Connected'])[1]=='b true'
+    def linked(self):
+        try:return bluez_linked(self.path)
+        except (subprocess.SubprocessError,OSError):return False
     def page(self):return self.bluez('Connect',timeout=15)
     def connect_a2dp(self):
         # A card stuck on a headset (HFP) profile only needs its profile switched; with no card, ask BlueZ for A2DP.
@@ -280,9 +285,8 @@ class Controller:
             try:
                 if sys.platform.startswith('linux'):
                     mac_bytes(self.config['headset']);path=bluez_device(self.config.get('adapter','hci0'),self.config['headset'])
-                    status=subprocess.run(['busctl','get-property','org.bluez',path,'org.bluez.Device1','Connected'],capture_output=True,text=True,timeout=2,check=True)
-                    self.observe_link(status.stdout.strip()=='b true')
-                    if status.stdout.strip()!='b true':raise NotLinked('Headset is not connected to this PC')
+                    linked=bluez_linked(path,2);self.observe_link(linked)
+                    if not linked:raise NotLinked('Headset is not connected to this PC')
                 if sys.platform=='darwin':
                     from IOBluetooth import IOBluetoothDevice
                     device=IOBluetoothDevice.deviceWithAddressString_(self.config['headset'])

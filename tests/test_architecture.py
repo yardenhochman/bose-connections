@@ -43,6 +43,7 @@ class SingleSources(unittest.TestCase):
             self.assertNotRegex(text,r"\('pc', ?'mac', ?'phone'\)|\['pc', ?'mac', ?'phone'\]|\{'pc', ?'phone', ?'mac'\}",name)
     def test_bluez_paths_are_built_in_one_place(self):
         self.assertEqual(len(re.findall(r"'/org/bluez/'",self.source('controller.py'))),1)
+        self.assertEqual(self.source('controller.py').count("'org.bluez.Device1','Connected'"),1)  # bluez_linked
 
 class ErrorKeys(unittest.TestCase):
     def test_own_refusals_carry_their_key(self):
