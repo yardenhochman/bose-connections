@@ -68,14 +68,15 @@ public class BoseTileService extends TileService {
  JSONObject device(String address){return model.device(address);}
  String role(JSONObject device){
   JSONObject roles=model.snapshot.optJSONObject("roles");String address=device.optString("address");
-  if(roles!=null)for(String r:new String[]{"phone","pc","mac"})if(address.equals(roles.optString(r)))return r;
+  if(roles!=null)for(String r:Switcher.LABELS.keySet())if(address.equals(roles.optString(r)))return r; // the contract's role set
   return "";
  }
  String name(JSONObject device){return TileModel.name(device);}
  String tag(JSONObject device){
   String r=role(device),here=model.snapshot.optString("here","phone");
-  if(!r.isEmpty()&&r.equals(here))return r.equals("pc")?"This PC":r.equals("mac")?"This Mac":"This phone";
-  return r.equals("pc")?"PC":r.equals("mac")?"Mac":r.equals("phone")?"Phone":"Other device";
+  String label=Switcher.LABELS.get(r); // contract labels; "phone" reads lower-case in a sentence, as on the dashboard
+  if(label!=null&&r.equals(here))return "This "+(r.equals("phone")?"phone":label);
+  return label!=null?label:"Other device";
  }
  int icon(JSONObject device){
   String r=role(device),n=name(device).toLowerCase(Locale.ROOT);
