@@ -17,9 +17,8 @@ class MacContract(unittest.TestCase):
   for t in texts:
    with self.subTest(t):self.assertIn('@"%s"'%t,SOURCE)
  def test_posts_switch_with_contract_body(self):
-  self.assertIn('@"/api/switch"',SOURCE)
   api=CONTRACT['api']['switch']
-  self.assertEqual(api['path'],'/api/switch');self.assertEqual(api['method'],'POST')
+  self.assertIn('@"%s"'%api['path'],SOURCE);self.assertEqual(api['method'],'POST')
   for key in api['body']:self.assertIn('@"%s"'%key,SOURCE)
   self.assertIn('@"mac-menu"',SOURCE);self.assertIn('mac-menu',CONTRACT['sources'])
  def test_menu_item_and_replace_flow(self):

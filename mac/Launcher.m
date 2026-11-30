@@ -333,7 +333,7 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
  NSString *label=nil;for(NSDictionary *slot in self.busySlots)if(replace&&[slot[@"address"] isEqual:replace])label=slot[@"label"];
  NSMutableDictionary *body=[@{@"source":@"mac-menu",@"request_id":[[[NSUUID UUID].UUIDString substringToIndex:8] lowercaseString]} mutableCopy];if(replace)body[@"replace"]=replace;
  self.changing=YES;self.changes++;self.busySlots=nil;self.switchText=label?[BoseReplacing stringByReplacingOccurrencesOfString:@"{label}" withString:label]:BosePending;[self rebuildMenu];[self pump];
- [self request:@"/api/switch" data:body deadline:BoseChangeDeadline completion:^(NSDictionary *json,NSString *error){
+ [self request:@"/api/switch?wait=1" data:body deadline:BoseChangeDeadline completion:^(NSDictionary *json,NSString *error){
   self.changing=NO;self.changes++;self.switchText=nil;
   NSDictionary *state=[json[@"state"] isKindOfClass:[NSDictionary class]]?json[@"state"]:nil;
   if(state)self.snapshot=state;

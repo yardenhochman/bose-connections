@@ -451,7 +451,8 @@ QtObject {
     notice = {tone: "pending", text: replace ? messages.replacing.replace("{label}", label || "device") : messages.pending}
     var body = {source: "omarchy", request_id: Math.random().toString(36).slice(2, 10)}
     if (replace) body.replace = replace
-    request("POST", "/api/switch", body, function(err, json) {
+    request("POST", "/api/switch?wait=1", body,   // waits for the switch: the contract reply, not {accepted}
+            function(err, json) {
       m.changes++
       m.uiSend(json && json.busy ? {type: "busy", slots: json.slots || []} : {type: "settled"})
       if (json && json.ok && json.verified) {

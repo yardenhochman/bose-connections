@@ -36,7 +36,7 @@ Item {
   function runScenario(sc) {
     var posts = [], waiting = null
     const model = modelComponent.createObject(harness, {transport: function(method, path, body, done) {
-      if (path === "/api/switch") { posts.push(body); waiting = done; return }
+      if (path === contract.api.switch.path) { posts.push(body); waiting = done; return }
       done(null, overview(sc.start.map(addr)))
     }}) as BoseModel
     // Like the XHR path: a reply carrying `error` arrives as (err, json).
@@ -164,7 +164,7 @@ Item {
     im.switchHere()
     check(im.pending && im.pending.here && !im.canUseHere, "instant: Use here in flight")
     im.setNoise(2, false)
-    check(im.anc.kind === "held" && held.length === 1 && held[0].path === "/api/switch", "instant: noise during a switch is held")
+    check(im.anc.kind === "held" && held.length === 1 && held[0].path === contract.api.switch.path, "instant: noise during a switch is held")
     im.setNoise(3, true)
     check(im.anc.queued.level === 3 && im.anc.queued.enabled, "instant: newest held value wins")
     answer(function() { return {ok: true, verified: true, message: contract.messages.ok, state: cur} })
@@ -190,7 +190,7 @@ Item {
     check(!im.queuedHere, "instant: Use here again cancels it")
     im.switchHere()
     answer()
-    check(held.length === 1 && held[0].path === "/api/switch", "instant: queued Use here sent after the write")
+    check(held.length === 1 && held[0].path === contract.api.switch.path, "instant: queued Use here sent after the write")
     answer(function() { return {ok: true, verified: true, message: contract.messages.ok, state: overview([devs.phone, devs.pc])} })
     // Stale read after an optimistic change: an overview sent before a queued intent lands after it; the intent stays.
     var late = null
@@ -363,7 +363,7 @@ Item {
     // An overview requested before a Use here and answered after it must not undo the switch (state-machines.md 6).
     var held = null, sw = null
     const late = modelComponent.createObject(harness, {transport: function(method, path, body, done) {
-      if (path === "/api/switch") sw = done; else if (path === "/api/overview" && late.loaded) held = done; else done(null, overview([devs.phone, devs.mac]))
+      if (path === contract.api.switch.path) sw = done; else if (path === "/api/overview" && late.loaded) held = done; else done(null, overview([devs.phone, devs.mac]))
     }}) as BoseModel
     late.refresh(); late.refresh()
     check(held !== null && late.canUseHere, "late refresh: an overview is in flight and Use here stays available")

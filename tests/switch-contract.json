@@ -6,7 +6,8 @@
   "api": {
     "switch": {
       "method": "POST",
-      "path": "/api/switch",
+      "path": "/api/switch?wait=1",
+      "path_about": "?wait=1 answers when the switch ends, in the reply shapes below. Without it the controller answers at once with {accepted, operation, seq} and the caller follows GET /api/state (the dashboard on a PC hub).",
       "body": {"source": "one of sources (required)", "request_id": "short random id from the front end (optional)", "replace": "address of the slot to drop (optional, only after a busy reply)"},
       "reply_ok": {"ok": true, "verified": true, "message": "messages.ok", "state": "overview"},
       "reply_busy": {"ok": false, "busy": true, "error_key": "busy", "error": "messages.busy", "slots": [{"address": "…", "label": "Phone"}]},

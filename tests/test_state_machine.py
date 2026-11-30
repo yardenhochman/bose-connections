@@ -203,7 +203,7 @@ class ApiTests(unittest.TestCase):
                 if sc.get('replace'):body['replace']=ROLES[roles[sc['replace']]]
                 with w.running(),self.assertLogs('bose.timing',level='INFO'):
                     http=Http(w.pc)
-                    try:code,reply=http.call('/api/switch?wait=1',body)
+                    try:code,reply=http.call(CONTRACT['api']['switch']['path'],body)  # the path every blocking front end posts
                     finally:http.close()
                 exp=sc['expect']
                 if exp['outcome']=='ok':self.assertEqual((reply['ok'],reply['verified'],reply['message']),(True,True,controller.MESSAGES['ok']));self.assertIn('devices',reply['state'])
