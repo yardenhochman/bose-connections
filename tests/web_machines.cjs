@@ -5,8 +5,8 @@ const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('ass
 const src=fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8');
 const block=src.slice(src.indexOf('// ---- machines:begin'),src.indexOf('// ---- machines:end'));
 assert(block.length>100,'machines block not found in web/app.js');
-const M={};vm.runInNewContext(block+';Object.assign(M,{IDLE,interact,tapper,foldAccepted,linker,noiser,noiseShown,intents,intentKey,schedule,overlaySlots,rolesSaver,releaseCheck,releaseText,settleSlots,viewFromOverview,viewFromSnapshot,overviewFrom,reasonWord});',{M});
-const {IDLE,interact,tapper,foldAccepted,linker,noiser,noiseShown,intents,intentKey,schedule,overlaySlots,rolesSaver,releaseCheck,releaseText,settleSlots,viewFromOverview,viewFromSnapshot,overviewFrom,reasonWord}=M;
+const M={};vm.runInNewContext(block+';Object.assign(M,{IDLE,interact,tapper,foldAccepted,linker,noiser,noiseShown,intents,intentKey,schedule,overlaySlots,rolesSaver,releaseCheck,releaseText,settleSlots,viewFromOverview,viewFromSnapshot,overviewFrom,reasonWord,iconOf});',{M});
+const {IDLE,interact,tapper,foldAccepted,linker,noiser,noiseShown,intents,intentKey,schedule,overlaySlots,rolesSaver,releaseCheck,releaseText,settleSlots,viewFromOverview,viewFromSnapshot,overviewFrom,reasonWord,iconOf}=M;
 const tables=JSON.parse(fs.readFileSync(path.join(__dirname,'machine-tables.json'),'utf8'));
 // A shared table names values by key (tests/machine-tables.json); resolve them into objects.
 function resolve(t,o){if(typeof o==='string'&&t.values&&o in t.values)return t.values[o];if(Array.isArray(o))return o.map(x=>resolve(t,x));if(o&&typeof o==='object'){const r={};for(const [k,v] of Object.entries(o))r[k]=resolve(t,v);return r;}return o;}
@@ -194,4 +194,6 @@ const verified=[{address:A2,st:'connected'}];overlaySlots(verified,{action:'disc
   eq([a.cups.map(c=>c.head.word),b.cups.map(c=>c.head.word)],[['Connected','Connected'],['Connected','Connected']],'same words in the heads');}
  eq([reasonWord('Controller unavailable: ConnectionRefusedError'),reasonWord(''),reasonWord('Controller unavailable: OSError'),reasonWord('Headset is not connected to this Mac')],['app not running','offline','offline','Headset is not connected to this Mac'],'reason words');
  eq(overviewFrom(snp(),'pc').roles,{pc:PC,phone:PH,mac:MAC},'snapshot roles');}
+// Device kinds: tests/machine-tables.json device_kinds (no match: the dashboard's own 'device').
+for(const [name,role,kind] of tables.device_kinds.cases)eq(iconOf(name,role),kind||'device',`device kind ${JSON.stringify([name,role])}`);
 console.log(`web machines: ${n} transitions checked`);

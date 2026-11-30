@@ -100,6 +100,10 @@ Item {
       var got = mm.schedule({change: r[0], noise: {kind: r[1]}, intent: {kind: r[2]}, live: r[3]})
       check(got === r[4], "table schedule " + JSON.stringify(r) + " got " + got)
     })
+    tables.device_kinds.cases.forEach(function(r) {
+      var got = mm.kindFor(r[0], r[1])
+      check(got === (r[2] || "laptop"), "device kind " + JSON.stringify(r) + " got " + got)
+    })
     mm.destroy()
     guarded("release_check", function() { runReleaseCheck(tables) })
   }

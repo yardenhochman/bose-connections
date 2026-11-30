@@ -152,5 +152,6 @@
     "noise_updated": "Noise cancellation updated",
     "flight_connect": "Connecting…",
     "flight_disconnect": "Disconnecting…"
-  }
+  },
+ "device_kinds": {"_doc": "Device kind (icon) from role, then the first name rule that matches (lower-cased name, JS regex). No match: each front end's own fallback (dashboard 'device', popup 'laptop'; pending design call, docs/entropy.md).", "roles": {"pc": "desktop", "mac": "laptop", "phone": "phone"}, "names": [["\\btv\\b|television", "tv"], ["\\bphone|iphone|pixel|galaxy|android", "phone"], ["mac|book|laptop", "laptop"], ["\\bpc\\b|desktop|tower", "desktop"]], "cases": [["Anything", "pc", "desktop"], ["Living room TV", "", "tv"], ["Samsung Television", "", "tv"], ["Yarden's iPhone", "", "phone"], ["Android phone", "", "phone"], ["Galaxy Book", "", "phone"], ["MacBook Pro", "", "laptop"], ["Work laptop", "", "laptop"], ["Office PC", "", "desktop"], ["Tower", "", "desktop"], ["Headphones dock", "", null], ["", "", null], ["Stereo", "mac", "laptop"]]}
 }

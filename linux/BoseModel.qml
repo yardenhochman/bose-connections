@@ -119,17 +119,16 @@ QtObject {
     return roleNames[r] || r
   }
   function isHere(d) { return !!d && !!snapshot.here && roleOf(d.address) === snapshot.here }
-  function kindOf(d) {
-    var r = d ? roleOf(d.address) : ""
-    if (r === "pc") return "desktop"
-    if (r === "mac") return "laptop"
-    if (r === "phone") return "phone"
-    var n = String(d ? d.name : "").toLowerCase()
-    if (/\btv\b|television/.test(n)) return "tv"
-    if (/phone|pixel|galaxy|android/.test(n)) return "phone"
-    if (/desktop|\bpc\b|tower/.test(n)) return "desktop"
+  // Device kind: tests/machine-tables.json device_kinds (role first, then name rules; no match: "laptop").
+  readonly property var kindRoles: ({pc: "desktop", mac: "laptop", phone: "phone"})
+  readonly property var kindNames: [[/\btv\b|television/, "tv"], [/\bphone|iphone|pixel|galaxy|android/, "phone"], [/mac|book|laptop/, "laptop"], [/\bpc\b|desktop|tower/, "desktop"]]
+  function kindFor(name, role) {
+    if (kindRoles[role]) return kindRoles[role]
+    var n = String(name || "").toLowerCase()
+    for (var i = 0; i < kindNames.length; i++) if (kindNames[i][0].test(n)) return kindNames[i][1]
     return "laptop"
   }
+  function kindOf(d) { return kindFor(d ? d.name : "", d ? roleOf(d.address) : "") }
   function controllerLine() {
     var list = snapshot.controllers || []
     var parts = []

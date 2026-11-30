@@ -156,7 +156,10 @@ const CHIP={connected:['Connected','ok'],connecting:['Connecting…','pending'],
 function roleWord(role){return role==='phone'?'phone':labels[role];}
 function theRole(role,here){return role===here?'this '+roleWord(role):'the '+(roleWord(role)||'device');}
 function roleIn(roles,address){return roleIds.find(k=>(roles||{})[k]===address);}
-function iconOf(name,role){if(role==='pc')return 'desktop';if(role==='phone')return 'phone';if(role==='mac')return 'laptop';const n=(name||'').toLowerCase();if(/\btv\b|television/.test(n))return 'tv';if(/phone|pixel|galaxy|iphone/.test(n))return 'phone';if(/mac|book|laptop/.test(n))return 'laptop';if(/\bpc\b|desktop/.test(n))return 'desktop';return 'device';}
+// Device kind: tests/machine-tables.json device_kinds (role first, then name rules; no match: 'device').
+const KIND_ROLES={pc:'desktop',mac:'laptop',phone:'phone'};
+const KIND_NAMES=[[/\btv\b|television/,'tv'],[/\bphone|iphone|pixel|galaxy|android/,'phone'],[/mac|book|laptop/,'laptop'],[/\bpc\b|desktop|tower/,'desktop']];
+function iconOf(name,role){if(KIND_ROLES[role])return KIND_ROLES[role];const n=(name||'').toLowerCase();for(const [re,k] of KIND_NAMES)if(re.test(n))return k;return 'device';}
 function clock(epoch){return new Date(epoch*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});}
 // Older than today: say the day too, so a days-old slot view never reads as current.
 function stamp(epoch){const d=new Date(epoch*1000);return d.toDateString()===new Date().toDateString()?clock(epoch):d.toLocaleDateString([],{weekday:'short',day:'numeric',month:'short'})+' '+clock(epoch);}
@@ -398,7 +401,7 @@ function pendingPill(text){const p=node('div','pill pending');p.append(node('spa
 // A dated text the tick keeps current: data-age is the age it had when the snapshot came, data-prefix what goes before it.
 function aged(el,a,prefix){el.dataset.age=String(a);if(prefix!=null)el.dataset.prefix=prefix;return el;}
 function drawCups(v){
- const cups=$('cups');cups.replaceChildren();if(v.chips)cups.classList.add('st');
+ const cups=$('cups');cups.replaceChildren();cups.classList.toggle('st',!!v.chips);
  for(const x of v.cups){
   const cup=node(x.act==='target'?'button':'div','cup'),head=node('div','state'),h=x.head;
   if(h.chip){const c=node('span',h.chip);c.append(node('span',h.led),node('span','',h.word));if(h.age)c.append(aged(node('span','age',' · '+h.age.text),h.age.raw));head.append(c);}
@@ -439,7 +442,7 @@ function drawDevices(d){
  }
 }
 function drawControllers(v){
- const box=$('controllers'),c=v.controllers;box.replaceChildren();if(v.chips)box.classList.toggle('list',!!c?.list);if(!c)return;
+ const box=$('controllers'),c=v.controllers;box.replaceChildren();box.classList.toggle('list',!!(v.chips&&c?.list));if(!c)return;
  if(c.list){box.append(node('div','ctl-h',c.title));const ul=node('ul');for(const [b,w] of c.items){const li=node('li');li.append(node('b','',b),node('span','',w));ul.append(li);}box.append(ul);return;}
  box.append(document.createTextNode('Controllers: '));
  c.items.forEach(([b,w],i)=>{if(i)box.append(document.createTextNode(' · '));box.append(node('b','',b),document.createTextNode(' '+w));});
