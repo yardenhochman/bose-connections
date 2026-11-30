@@ -44,7 +44,7 @@ Ordered by value. Each has its reason for not being done in this run.
 - **Checked, not a defect:** Android relay status polls wait only for the per-action Bluetooth lock (seconds), not
   the 150 s switch lock, so a switch does not starve peers.
 
-## Pending product decisions (for Yarden)
+## Pending product decisions
 
 Logged, not asked; the code keeps today's behaviour until decided.
 
