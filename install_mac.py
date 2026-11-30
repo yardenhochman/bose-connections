@@ -7,7 +7,8 @@ p=argparse.ArgumentParser();p.add_argument('--config',required=True);a=p.parse_a
 if sys.platform!='darwin':raise SystemExit('Run this installer on macOS')
 config=json.loads(Path(a.config).read_text())
 if config.get('id')!='mac' or len(config.get('token',''))<32:raise SystemExit('A provisioned Mac config is required')
-state=Path.home()/'.local/state/bose-control';state.mkdir(parents=True,exist_ok=True,mode=0o700)
+from controller import STATE_DIR as state
+state.mkdir(parents=True,exist_ok=True,mode=0o700)
 f=state/'config.json'
 if Path(a.config).resolve()!=f.resolve():
     f.write_text(json.dumps(config,indent=2));f.chmod(0o600)

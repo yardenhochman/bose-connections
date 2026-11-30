@@ -3,7 +3,7 @@
 import argparse,json,secrets,ipaddress
 from pathlib import Path
 from protocol import mac_bytes
-from controller import save_config,TAILNET,MESH_PORT,ROLES,RFCOMM_CHANNEL,LABELS
+from controller import STATE_DIR,save_config,TAILNET,MESH_PORT,ROLES,RFCOMM_CHANNEL,LABELS
 p=argparse.ArgumentParser()
 p.add_argument('--id',choices=ROLES,required=True)
 p.add_argument('--name')
@@ -12,7 +12,7 @@ p.add_argument('--bind',help='This controller Tailscale IPv4 address; omit for l
 p.add_argument('--peer',action='append',default=[],metavar='ID=TAILSCALE_IP')
 p.add_argument('--role',action='append',default=[],metavar='ID=BLUETOOTH_MAC')
 p.add_argument('--token-from',type=Path,help='Existing private config to reuse the mesh token')
-p.add_argument('--output',type=Path,default=Path.home()/'.local/state/bose-control/config.json')
+p.add_argument('--output',type=Path,default=STATE_DIR/'config.json')
 a=p.parse_args()
 def ip(value):
  address=ipaddress.ip_address(value)

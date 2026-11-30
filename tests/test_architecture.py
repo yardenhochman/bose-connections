@@ -41,6 +41,9 @@ class SingleSources(unittest.TestCase):
             self.assertNotIn('100.64.0.0/10',text.replace("TAILNET=ipaddress.ip_network('100.64.0.0/10')",''),name)
             self.assertNotRegex(text.replace('GUI_PORT=8847;MESH_PORT=8848',''),r'\b884[78]\b',name)
             self.assertNotRegex(text,r"\('pc', ?'mac', ?'phone'\)|\['pc', ?'mac', ?'phone'\]|\{'pc', ?'phone', ?'mac'\}",name)
+    def test_state_directory_is_defined_once(self):
+        """The private state directory (config, snapshot, signing keys) is controller.STATE_DIR."""
+        self.assertEqual(sum(self.source(n).count('state/bose-control') for n in PY),1)
     def test_bluez_paths_are_built_in_one_place(self):
         self.assertEqual(len(re.findall(r"'/org/bluez/'",self.source('controller.py'))),1)
         self.assertEqual(self.source('controller.py').count("'org.bluez.Device1','Connected'"),1)  # bluez_linked

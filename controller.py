@@ -11,6 +11,7 @@ ROOT=Path(__file__).resolve().parent
 GUI_PORT=8847;MESH_PORT=8848  # loopback dashboard; authenticated controller-to-controller relay
 PEER_CONNECT=2.0;PEER_READ=35.0;PEER_CHANGE=90.0  # relay: TCP connect, a status read, a change (a reply cut off counts as outstanding)
 RFCOMM_CHANNEL=8  # the NC700's control channel (README); a config's `channel` overrides it
+STATE_DIR=Path.home()/'.local/state/bose-control'  # private: config.json, snapshot.json, Android signing keys
 TAILNET=ipaddress.ip_network('100.64.0.0/10')  # peers are reached and accepted only on Tailscale addresses
 TIMING=logging.getLogger('bose.timing')
 class _Redacted(logging.Filter):
@@ -1007,7 +1008,7 @@ def save_config(config,path):
 
 def main():
     logging.basicConfig(level=logging.INFO,format='%(message)s',stream=sys.stdout)
-    parser=argparse.ArgumentParser();parser.add_argument('--config',default=str(Path.home()/'.local/state/bose-control/config.json'));parser.add_argument('--status',action='store_true')
+    parser=argparse.ArgumentParser();parser.add_argument('--config',default=str(STATE_DIR/'config.json'));parser.add_argument('--status',action='store_true')
     args=parser.parse_args();config=json.loads(Path(args.config).read_text());ctl=Controller(config,args.config)
     if args.status:print(json.dumps(ctl.local_status(),indent=2));return
     for attempt in range(6):
