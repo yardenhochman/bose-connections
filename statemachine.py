@@ -198,7 +198,7 @@ class Hub:
     def running(self):
         op=self.operation;return bool(op and op.running)
     # ---- model ----
-    def roles(self):return config_roles(self.config)
+    def roles(self):return self.config.get('roles') or {}  # normalized by Controller on load and save (D2)
     def _expire(self):
         op=self.operation
         if op and (op.finished and _mono()-op.finished_at>DONE_LINGER or op.phase=='choose' and _mono()-op.t0>op.deadline):self.operation=None

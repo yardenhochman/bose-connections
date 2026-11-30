@@ -9,6 +9,7 @@ from protocol import connection, mac_bytes, ProtocolError, ActionUnconfirmed, va
 from statemachine import Hub, Operation, STEPS, LABELS, ROLES, BluezWatcher, PactlWatcher, ReadScheduler, redact, config_roles
 ROOT=Path(__file__).resolve().parent
 GUI_PORT=8847;MESH_PORT=8848  # loopback dashboard; authenticated controller-to-controller relay
+PEER_CONNECT=2.0;PEER_READ=35.0;PEER_CHANGE=90.0  # relay: TCP connect, a status read, a change (a reply cut off counts as outstanding)
 RFCOMM_CHANNEL=8  # the NC700's control channel (README); a config's `channel` overrides it
 TAILNET=ipaddress.ip_network('100.64.0.0/10')  # peers are reached and accepted only on Tailscale addresses
 TIMING=logging.getLogger('bose.timing')
@@ -311,9 +312,9 @@ class Controller:
         host=ipaddress.ip_address(parts.hostname)
         if parts.scheme!='http' or host not in TAILNET:
             raise ValueError('Peers must use Tailscale IPv4 addresses')
-        con=http.client.HTTPConnection(parts.hostname,parts.port or MESH_PORT,timeout=2)
+        con=http.client.HTTPConnection(parts.hostname,parts.port or MESH_PORT,timeout=PEER_CONNECT)
         try:
-            con.connect();con.sock.settimeout(timeout or (90 if data is not None else 35))
+            con.connect();con.sock.settimeout(timeout or (PEER_CHANGE if data is not None else PEER_READ))
             con.request('POST' if data is not None else 'GET',path,body=json.dumps(data) if data is not None else None,headers={'Authorization':'Bearer '+self.config['token'],'Content-Type':'application/json'})
             response=con.getresponse();raw=response.read(65537)
             if len(raw)>65536:raise ValueError('Oversized peer response')
@@ -351,7 +352,7 @@ class Controller:
                 old=self.probes.get(ident)
                 job=old if old is not None and not old.done() else self.status_pool.submit(probe)
                 self.probes[ident]=job;jobs.append((ident,name,job))
-        remaining={job for _,_,job in jobs};deadline=time.monotonic()+min(35,35 if budget is None else max(0,budget));grace=False
+        remaining={job for _,_,job in jobs};deadline=time.monotonic()+(PEER_READ if budget is None else min(PEER_READ,max(0,budget)));grace=False  # as long as a peer's read may take
         while remaining:
             done,remaining=concurrent.futures.wait(remaining,timeout=max(0,deadline-time.monotonic()),return_when=concurrent.futures.FIRST_COMPLETED)
             if (not wait_all and any(j.result().get('reachable') and not any(d.get('current') and d['address']==exclude_current for d in j.result().get('devices',[])) for j in done)) or not done:break
@@ -580,7 +581,7 @@ class Controller:
         if state['controller']==self.config['id']:return self.local_action(data,prelude,mode)
         peer=next(p for p in self.config['peers'] if p['id']==state['controller'])
         # Never retry a mutation through another peer: a timed-out command may have succeeded.
-        timeout=None if budget is None else max(1.0,min(90.0,budget-(time.monotonic()-start)))  # a reply cut off by this counts as outstanding
+        timeout=None if budget is None else max(1.0,min(PEER_CHANGE,budget-(time.monotonic()-start)))  # a reply cut off by this counts as outstanding
         sent=time.monotonic();result=self.peer_call(peer,'/api/action',data,timeout);relay=time.monotonic()-sent
         outcome='ok' if isinstance(result,dict) and result.get('ok') else 'error'
         self.log_timing(str(data.get('action')),outcome,self.label(data.get('address','').upper(),overview.get('devices')),mode,dict(prelude=prelude,relay=relay),time.monotonic()-start,data.get('request_id'))

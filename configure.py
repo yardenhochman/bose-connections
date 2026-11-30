@@ -3,7 +3,7 @@
 import argparse,json,secrets,ipaddress
 from pathlib import Path
 from protocol import mac_bytes
-from controller import save_config,TAILNET,MESH_PORT,ROLES,RFCOMM_CHANNEL
+from controller import save_config,TAILNET,MESH_PORT,ROLES,RFCOMM_CHANNEL,LABELS
 p=argparse.ArgumentParser()
 p.add_argument('--id',choices=ROLES,required=True)
 p.add_argument('--name')
@@ -29,11 +29,11 @@ try:
  for value in a.peer:
   ident,address=pair(value)
   if ident==a.id:p.error('A peer must be another controller')
-  peers.append(dict(id=ident,name=ident.title(),url=f'http://{ip(address)}:{MESH_PORT}'))
+  peers.append(dict(id=ident,name=LABELS[ident],url=f'http://{ip(address)}:{MESH_PORT}'))
  token=json.loads(a.token_from.read_text())['token'] if a.token_from else secrets.token_urlsafe(32)
  if len(token)<32:p.error('Shared token must be at least 32 characters')
  if a.output.exists():p.error('Output already exists; preserve it or choose another --output')
- config=dict(id=a.id,name=a.name or a.id.title(),headset=a.headset.upper(),channel=RFCOMM_CHANNEL,roles=roles,peers=peers,token=token)
+ config=dict(id=a.id,name=a.name or LABELS[a.id],headset=a.headset.upper(),channel=RFCOMM_CHANNEL,roles=roles,peers=peers,token=token)
  if a.bind:config['mesh_bind']=ip(a.bind)
  save_config(config,a.output)
 except (ValueError,KeyError,OSError) as e:p.error(str(e))
