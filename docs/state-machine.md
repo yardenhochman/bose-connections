@@ -103,8 +103,9 @@ replace?}` — starts an operation and returns `{"accepted": true, "operation": 
 longer blocks until done). A tap while one runs returns `{"accepted": false, "operation": <running>}`.
 Front ends then follow `GET /api/state`. `POST /api/switch/cancel` ends a `choose` phase.
 
-Compatibility: `?wait=1` on `POST /api/switch` keeps the old blocking reply shape (contract tests, the
-current Mac and Android builds).
+Blocking: `?wait=1` on `POST /api/switch` answers when the switch ends, in the contract reply shapes. The Omarchy
+popup, the Mac menu, the dashboard's overview mode, desk/couch controls and the contract tests use it
+(`tests/switch-contract.json` `api.switch.path`).
 
 ## 4. Watchers
 

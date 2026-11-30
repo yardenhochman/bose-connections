@@ -6,7 +6,7 @@ static NSString *const BoseURL=@"http://127.0.0.1:8847/",*const BosePopoverURL=@
 // Texts of tests/switch-contract.json (checked verbatim by tests/test_mac_contract.py).
 static NSString *const BosePending=@"Connecting…",*const BoseReplacing=@"Replacing {label}…",*const BoseOk=@"Playing on Bose 700",*const BoseBusy=@"Both slots busy · choose one to replace",*const BoseReplace=@"Replace {label}",*const BoseRetryHint=@" · tap to retry";
 // Request deadlines (docs/state-machines.md 6b): a change may wait out a 150 s switch on the controller; a hung noise write or read must not hold the scheduler that long.
-static const NSTimeInterval BoseChangeDeadline=160,BoseNoiseDeadline=20,BoseReadDeadline=30;
+static const NSTimeInterval BoseChangeDeadline=160,BoseNoiseDeadline=20,BoseReadDeadline=30,BoseNoiseGap=0.25;
 // Texts of the input rule shared with web/app.js (docs/state-machines.md 5, 6b).
 static NSString *const BoseRequestTimeout=@"Controller timed out";
 static NSString *const BoseNoiseDropped=@"Noise change not sent: the headphones aren’t reachable now",*const BoseHeldChange=@"applies when the change ends",*const BoseHeldSwitch=@"applies when the switch ends";
@@ -308,7 +308,7 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
 // One noise write at a time, 250 ms between starts, the newest value always the one sent.
 - (void)pumpNoise {
  if(![self.noiseM[@"kind"] isEqual:@"waiting"]||self.changing)return;
- NSTimeInterval wait=self.noiseStart?0.25+[self.noiseStart timeIntervalSinceNow]:0;
+ NSTimeInterval wait=self.noiseStart?BoseNoiseGap+[self.noiseStart timeIntervalSinceNow]:0;
  if(wait>0){NSInteger token=++self.noiseTimer;dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(wait*NSEC_PER_SEC)),dispatch_get_main_queue(),^{if(token==self.noiseTimer)[self pump];});return;}
  NSDictionary *value=self.noiseM[@"queued"],*verified=self.snapshot[@"noise"];
  self.noiseM=BoseNoiser(self.noiseM,@{@"type":@"send"});

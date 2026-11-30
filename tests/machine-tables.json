@@ -134,6 +134,10 @@
       "unreachable": "{verb} not sent: the headphones aren’t reachable now"
     }
   },
+  "timing": {
+    "about": "Front-end request deadlines and the noise write gap, ms (docs/state-machines.md 6b). tests/test_architecture.py FrontEndTiming reads each port's constants.",
+    "change_ms": 160000, "noise_ms": 20000, "read_ms": 30000, "noise_gap_ms": 250
+  },
   "texts": {
     "about": "Input-rule words every front end shows verbatim (dashboard, popup, Android, Mac). tests/test_architecture.py checks each front end's sources contain each fixed part. {x} marks a value.",
     "noise_dropped": "Noise change not sent: the headphones aren’t reachable now",
@@ -145,6 +149,7 @@
     "next_disconnect": "Disconnects next",
     "next_here": "Moves here next",
     "request_timeout": "Controller timed out",
+    "noise_updated": "Noise cancellation updated",
     "flight_connect": "Connecting…",
     "flight_disconnect": "Disconnecting…"
   }

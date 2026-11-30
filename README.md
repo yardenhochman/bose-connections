@@ -187,8 +187,9 @@ reply shapes and scenarios every front end is tested against.
 
 The reply comes at once: `{"accepted": true, "operation": {…}, "seq": n}`. Then follow `GET /api/state`. A tap while
 an operation runs gets `{"accepted": false, "operation": <the running one>}` and logs `outcome=rejected`.
-`POST /api/switch/cancel` (empty body allowed) ends a `choose` phase. `POST /api/switch?wait=1` keeps the old
-blocking reply shapes below for the current Mac and Android builds and the contract tests. A second blocking tap
+`POST /api/switch/cancel` (empty body allowed) ends a `choose` phase. `POST /api/switch?wait=1` answers when
+the switch ends, in the blocking reply shapes below: the Omarchy popup, the Mac menu, the dashboard's overview mode,
+desk and couch controls and the contract tests use it (the Android tile runs its own switch in the app). A second blocking tap
 waits for the running one, then reads afresh.
 
 1. A fresh read (`reading`). On the PC, while the BlueZ watcher reports the link up, the read is skipped and only
@@ -311,7 +312,7 @@ python3 build_android.py
 adb install -r dist/bose-connections.apk
 ```
 
-This builds a personally signed, debuggable APK. Signing material stays in your
+This builds a personally signed release APK (`--preview` adds a debuggable build for emulator screenshots). Signing material stays in your
 private state directory; preserve it for compatible updates. No credentials or
 headset address are embedded in the APK. No prebuilt APK release is published yet.
 
@@ -382,10 +383,12 @@ persistence, ANC handling and avoiding competing background connections. CI runs
 `tests/web_machines.cjs` (run by `tests/test_web_machines.py`, skipped without node) checks the transition tables of the
 dashboard's machines block in `web/app.js` ([docs/state-machines.md](docs/state-machines.md)). The noise writer, intent
 queue and scheduler tables live in `tests/machine-tables.json`, and both this check and the popup harness run them.
-`tests/test_android_contract.py` compiles `android/Switcher.java` with a test-only
-`org.json` stand-in and runs every scenario of `tests/switch-contract.json` against a fake
-overview and override (skipped without a JDK); `tests/test_mac_contract.py` statically checks that
-`mac/Launcher.m` posts `/api/switch` with the contract body and texts.
+`tests/test_android_contract.py` compiles the Android sources with test-only `org.json` and Android stand-ins and runs
+the switcher against every contract scenario, the shared machine tables, the tile model, the Bluetooth core and the
+protocol fixtures (`tests/protocol-fixtures.json`, also run against `protocol.py`). `tests/test_mac_contract.py`
+checks `mac/Launcher.m` against the contract on any OS and, on macOS, compiles and runs `tests/mac/MachinesTest.m`.
+CI runs all of them, plus the GUI fixtures and a macOS job; with `BOSE_REQUIRE_ALL=1` a missing tool fails instead of
+skipping.
 
 For GUI checks, install Node dependencies (`npm install`) and Chromium, then run
 `npm run test:gui` (headless). Without `BOSE_URL`, the page is served from this checkout's

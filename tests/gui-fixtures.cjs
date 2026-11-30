@@ -52,7 +52,7 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
    try{await r.fulfill({json:{...states.snap,now:Date.now()/1000}});}catch(e){}
   });
   await page.route('**/api/switch/cancel',async r=>{cancels.push(r.request().postDataJSON());if(states?.onCancel)states.onCancel();const x=await cancelHandler();return x==='abort'?r.abort('connectionreset'):r.fulfill({status:x.status||200,json:x.json});});
-  await page.route('**/api/switch',async r=>{const body=r.request().postDataJSON();switchPosts.push({body,at:Date.now()});enter();try{const res=await switchHandler(body);switchReplied=Date.now();return r.fulfill({json:res});}finally{leave();}});
+  await page.route(/\/api\/switch(\?wait=1)?$/,async r=>{const body=r.request().postDataJSON();switchPosts.push({body,at:Date.now()});enter();try{const res=await switchHandler(body);switchReplied=Date.now();return r.fulfill({json:res});}finally{leave();}});
  };
  await wire(page);
  const ready=(p=page)=>p.evaluate(()=>document.fonts.ready.then(()=>new Promise(r=>setTimeout(r,400))));

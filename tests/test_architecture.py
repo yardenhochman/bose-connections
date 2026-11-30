@@ -73,6 +73,22 @@ class FrontEndWords(unittest.TestCase):
                  for part in filter(None,(s.strip(' ') for s in re.split(r'\{\w+\}',word))) if part not in text]
         self.assertEqual(missing,[])
 
+class FrontEndTiming(unittest.TestCase):
+    """Every front end's request deadlines and noise gap equal machine-tables.json timing (one value per meaning)."""
+    PORTS={  # front end: (sources, {timing key: (regex capturing the value, scale to ms)})
+        'popup':(['linux/BoseModel.qml'],{'change_ms':(r'requestTimeoutMs: (\d+)',1),'read_ms':(r'readTimeoutMs: (\d+)',1),'noise_ms':(r'noiseTimeoutMs: (\d+)',1),'noise_gap_ms':(r'noiseGapMs: (\d+)',1)}),
+        'android':(['android/TileModel.java'],{'change_ms':(r'\bCHANGE_MS=(\d+)',1),'read_ms':(r'\bREAD_MS=(\d+)',1),'noise_ms':(r'\bNOISE_MS=(\d+)',1),'noise_gap_ms':(r'\bNOISE_GAP_MS=(\d+)',1)}),
+        'mac':(['mac/Launcher.m'],{'change_ms':(r'BoseChangeDeadline=([\d.]+)',1000),'read_ms':(r'BoseReadDeadline=([\d.]+)',1000),'noise_ms':(r'BoseNoiseDeadline=([\d.]+)',1000),'noise_gap_ms':(r'BoseNoiseGap=([\d.]+)',1000)}),
+        'dashboard':(['web/app.js'],{'change_ms':(r'change:(\d+)',1),'read_ms':(r'read:(\d+)',1),'noise_ms':(r'noise:(\d+)',1),'noise_gap_ms':(r'NOISE_GAP=(\d+)',1)})}
+    def test_deadlines_and_gap_follow_the_table(self):
+        timing=json.loads((ROOT/'tests/machine-tables.json').read_text())['timing'];wrong=[]
+        for front,(files,rules) in self.PORTS.items():
+            text='\n'.join((ROOT/f).read_text() for f in files)
+            for key,(pattern,scale) in rules.items():
+                m=re.search(pattern,text);value=round(float(m.group(1))*scale) if m else None
+                if value!=timing[key]:wrong.append(f'{front} {key}={value}')
+        self.assertEqual(wrong,[])
+
 class Toolchain(unittest.TestCase):
     """With BOSE_REQUIRE_ALL (CI), a missing tool fails here instead of silently skipping a port's tests."""
     @unittest.skipUnless(os.environ.get('BOSE_REQUIRE_ALL'),'only where every port must be tested')
