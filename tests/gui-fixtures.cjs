@@ -62,6 +62,12 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
  const headerFits=async(label,p=page)=>{const m=await p.evaluate(()=>{const sub=document.querySelector('.sub'),cap=document.querySelector('.plot .cap span');const lh=parseFloat(getComputedStyle(sub).lineHeight);return {lines:sub.offsetHeight/lh,gap:cap.getBoundingClientRect().top-sub.getBoundingClientRect().bottom,text:sub.textContent};});check(m.lines<1.5&&m.gap>=12,`Header status (${label}) must be one line ≥12px above the caption: ${JSON.stringify(m)}`);};
  const scheme=async(colorScheme)=>{await page.emulateMedia({colorScheme});await ready();};
 
+ // A connect into two empty cups draws the device in one cup (the reply's state settles the cups once)
+ cur=overview([]);await page.goto(process.env.BOSE_URL||'http://127.0.0.1:8847');
+ overrideHandler=async b=>{cur=overview([b.address]);return {ok:true,verified:true,message:'Connection updated',state:cur};};
+ await page.getByRole('button',{name:'Connect MacBook Pro'}).click();
+ await page.locator('.cup',{hasText:'MacBook Pro'}).first().waitFor();await sleep(300);
+ check(await page.locator('.cup',{hasText:'MacBook Pro'}).count()===1,'A device connected into empty cups is drawn once, not in both cups');
  // Offline headset
  cur={here:'pc',reachable:false,battery:null,roles:{},devices:[],controllers:[]};
  await page.goto(process.env.BOSE_URL||'http://127.0.0.1:8847');

@@ -459,7 +459,6 @@ async function performNow(data,fromQueue){
   const r=await request('/api/override',{body:data});
   if(r.state)adopt(r.state);
   if(!r.ok||!r.verified)throw new Error(r.message||r.error||'The headset didn’t confirm the change. Refresh before trying again.');
-  if(data.action==='connect'){const i=data.replace?slotOrder.indexOf(data.replace):slotOrder.indexOf(null);if(i>=0)slotOrder[i]=data.address;}
   if(!r.state)adopt(await request('/api/overview'));
   message(r.message||(data.action==='connect'?`${nameOf(data.address)} connected`:`${nameOf(data.address)} disconnected`));
  }catch(e){message(e.message,true);}
@@ -507,7 +506,6 @@ async function useHereNow(replace,label,fromQueue){
  mutations++;uiSend(r&&r.busy?{type:'busy',slots:r.slots}:{type:'settled'});
  if(r&&r.ok&&r.verified){
   if(r.state)adopt(r.state);else try{adopt(await request('/api/overview'));}catch(e){}
-  const i=replace?slotOrder.indexOf(replace):slotOrder.indexOf(null);if(i>=0&&!slotOrder.includes(here))slotOrder[i]=here;
   message(MSG.ok);
  }else if(r&&r.busy)message('');
  else message((MSG.errors[r?.error_key]||r?.error||MSG.errors.unreachable)+MSG.retry_hint,true);
