@@ -226,6 +226,10 @@ request is open. The queueing happens in the front-end machines; the backend is 
     still serializes it behind the switch lock.
 - **Failure:** a released intent fails like any change. It reverts to the verified state and shows the error. While a
   released intent runs, the status line keeps the result of the work before it.
+- **One request function (2026-11-30):** the dashboard's four fetch wrappers are `request(path,{body,timeout})`, with
+  the deadlines above named once (`DEADLINE`). A timeout rejects with `timedOut`, so a timed-out switch says "Took too
+  long to switch" and a timed-out change "Controller timed out"; before, one wrapper reported any timeout as
+  unreachable.
 - **Release check, one table (2026-11-30):** `release_check` in `tests/machine-tables.json` is the decision a released
   intent takes (run, already connected, already disconnected, busy: ask, unreachable: send nothing) with its status
   words. Each front end has it as one pure function (`releaseCheck`, `Machines.releaseCheck`, `BoseReleaseCheck`) that
@@ -255,7 +259,19 @@ Tests:
 - `tests/bose_model.qml` `runInstant`: the same cases for the popup, plus a stale overview landing after a queued tap.
 - `tests/render_popup.qml` renders the popup's in-flight and queued looks offscreen (light and dark) for review.
 
-## 6. Omarchy popup model (`linux/BoseModel.qml`)
+## 6c. Roles save (`rolesSaver`, dashboard Save devices)
+
+Added 2026-11-30. Before, Save devices showed nothing while it ran, a double click sent twice, a failure went to the
+footer behind the open dialog, and a save could go out during a change.
+
+- **State:** `idle`, `wanted{roles}` or `sending{roles}`. The popup's `rolesWanted` and `savingRoles` are the same machine.
+- **Transitions:** `save` takes `idle` to `wanted` (a second press changes nothing); `send` takes `wanted` to
+  `sending` once no change, switch, queued intent or noise write runs; `done` and `fail` end `sending`; `drop` (the
+  dialog closes) takes `wanted` to `idle`, so a cancelled save is never sent.
+- **Looks:** "Saving…" while sending; "Saves after the change", dotted like a queued control, while wanted.
+- **Result:** success closes the dialog, says "Controller settings saved" and refreshes; failure stays in the open
+  dialog with the form kept (or the status line if it was closed). Deadline 30 s.
+
 
 Before 2026-11-17 the model's phase was spread across several properties: `pending`, `replacing`, `busySlots`,
 `loading`, `savingRoles`, `ancInFlight`, `ancQueued` and `notice`, with the derived `busy`, `canMutate`, `canUseHere`
@@ -398,6 +414,9 @@ skipped while changing, and `menuMessage` stayed until the next refresh succeede
   handshake cache. None of these is a phase. **Fixed 2026-11-30:** the noise fast path's "this controller reaches the
   headset" (`cache` set, `last_error` None) outlived a failed local write, so every next write tried the dead link
   first; the failure now sets `last_error` (the Python twin of Android's `LOCAL_OK`, 8).
+- **17b. Dashboard cups and controller (2026-11-30):** which cup a device keeps (`settleSlots`) is now settled when a
+  state is adopted, not inside render; and the controller serving the page is ranked by source (live snapshot over
+  `/api/cached` over a guess), so a late cached reply no longer relabels "this PC" as another controller.
 - **17. Dashboard refresh:** a two-state `refreshing` toggle, plus `refreshWanted` since 2026-11-17 (a press during
   work reads once it ends and keeps the work's result line). **Fixed race:** in overview mode (the Android in-app page
   and older controllers), a refresh sent before a Connect or Disconnect could land afterwards and undo the verified
@@ -427,6 +446,10 @@ a failure reverts and says so.
 | Android: one `work` executor | refresh and ANC wait behind a switch of up to 150 s | **fixed**: reads on their own executor; work queued by the model (7) |
 | Android: tile notes | each posted an `updateTile` never cancelled | **fixed**: a newer note cancels it (7) |
 | Mac: all items while `changing`, noise presets, stale result line | disabled; no queue; message kept | **fixed** (9) |
+| Dashboard: Save devices | no pending cue, sent twice, error hidden, sent during a change | **fixed** 2026-11-30 (6c) |
+| Dashboard: Cancel of a slot choice during a switch | refusal ignored | **fixed** 2026-11-30: says so |
+| Dashboard: a noise drag cancelled (pointer cancel, focus loss) | readout froze | **fixed** 2026-11-30 |
+| Mac and Android: one deadline for every request | a hung noise write held the queue 160 s (Mac), forever (Android) | **fixed** 2026-11-30 (7, 9) |
 | Dashboard: a restarted controller | long-poll stalled 25 s | **fixed**: boot id (4) |
 
 GUI assertions that encoded the disabled UI, changed on 2026-11-17 in `tests/gui-fixtures.cjs`:
