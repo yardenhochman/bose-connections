@@ -21,11 +21,11 @@ Line numbers are those on the branch that made the change.
 |---|---|---|---|---|
 | 1 | Operation phase (switch / override) | `statemachine.py:32-120`, `controller.py:579-690` | explicit | done |
 | 1b | Operation slot: switch lock ↔ hub operation | `controller.py:649-676` | race fixed; left as lock + phase | done |
-| 2 | Dashboard interaction (connect, replace choice, Use here offer) | `web/app.js:8-19`, `71-75` | explicit; table shared (popup, Android) | done |
-| 3 | Dashboard Use-here tap on shared state | `web/app.js:21-38`, `394`, `620-632` | explicit | done |
-| 4 | Dashboard link to `/api/state` | `web/app.js:40-49`, `416-424` | explicit; boot id (eb5eb54) | done |
-| 5 | Noise (ANC) writer, dashboard and popup | `web/app.js:49-66`, `357-394`; `linux/BoseModel.qml:247-259`, `452-480` | explicit; held state added | done |
-| 6b | Intent queue and scheduler, dashboard and popup | `web/app.js:67-103`, `390-420`; `linux/BoseModel.qml:261-345` | explicit (new) | done |
+| 2 | Dashboard interaction (connect, replace choice, Use here offer) | `web/app.js` `interact` | explicit; table shared (popup, Android) | done |
+| 3 | Dashboard Use-here tap on shared state | `web/app.js` `tapper`, `foldAccepted`, `useHere` | explicit | done |
+| 4 | Dashboard link to `/api/state` | `web/app.js` `linker` | explicit; boot id (eb5eb54) | done |
+| 5 | Noise (ANC) writer, dashboard and popup | `web/app.js` `noiser`, `pumpNoise`; `linux/BoseModel.qml:247-259`, `452-480` | explicit; held state added | done |
+| 6b | Intent queue and scheduler, dashboard and popup | `web/app.js` `intents`, `schedule`; `linux/BoseModel.qml:261-345` | explicit (new) | done |
 | 6 | Omarchy popup model (`BoseModel.qml`) | `linux/BoseModel.qml` | explicit: one `ui` value (74a2079) | done |
 | 7 | Android tile and panel | `android/TileModel.java`, `android/Machines.java`, `android/BoseTileService.java` | explicit (d40beaf, 6589a35) | done |
 | 8 | Android core and switcher | `android/Core.java`, `android/Switcher.java` | `LOCAL_OK` fixed (9920bdf); switch loop left (procedural) | done |
@@ -37,6 +37,7 @@ Line numbers are those on the branch that made the change.
 | 14 | Forgotten-key re-pair job | `controller.py:700-740` | leave | — |
 | 15 | Discovery window | `controller.py:274-296` | leave | — |
 | 16 | Probe futures, prelude cache, `ident_ok` | `controller.py:211-212`, `297-333`, `492-495` | leave | — |
+| 17c | Dashboard render: one view model for overview and snapshot | `web/app.js` `viewFromOverview`, `viewFromSnapshot`, `draw*` | explicit (5adc5fa) | done |
 | 17 | Dashboard overview refresh | `web/app.js` `refresh`, `pump` | leave; race fixed; deferred during work (6104bd2) | done |
 | 18 | Android relay service | `android/RelayService.java` | leave | — |
 
@@ -417,6 +418,13 @@ skipped while changing, and `menuMessage` stayed until the next refresh succeede
 - **17b. Dashboard cups and controller (2026-11-30):** which cup a device keeps (`settleSlots`) is now settled when a
   state is adopted, not inside render; and the controller serving the page is ranked by source (live snapshot over
   `/api/cached` over a guess), so a late cached reply no longer relabels "this PC" as another controller.
+- **17c. Dashboard view models (2026-11-30):** the dashboard drew every region twice, from the overview and from the
+  `/api/state` snapshot. `viewFromOverview` and `viewFromSnapshot` (pure, machines block) now build one plain object
+  (header forms, Use here, slot choice, operation card, cups, devices, controllers), and one renderer per region draws
+  only that object. What one source alone has is a field; a region a source leaves undefined is not redrawn.
+  `tests/web_machines.cjs` checks both builders and that the same headset facts give the same cups and devices. The
+  overview's Use here now posts `/api/switch?wait=1` like every other caller (the popup and Mac menu posted plain
+  `/api/switch` since 71f6ffa and got an accepted-only reply; fixed in this run).
 - **17. Dashboard refresh:** a two-state `refreshing` toggle, plus `refreshWanted` since 2026-11-17 (a press during
   work reads once it ends and keeps the work's result line). **Fixed race:** in overview mode (the Android in-app page
   and older controllers), a refresh sent before a Connect or Disconnect could land afterwards and undo the verified

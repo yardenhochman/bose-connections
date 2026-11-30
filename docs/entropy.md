@@ -20,27 +20,38 @@ tests, migrate every caller, delete the old code, review, add a guard. Rules tha
 | 10 | Android: release check on the table, a deferred read no longer lost, model-level deadlines, contract error texts, a cut-short acknowledgement verified by reading (as Python), last overview and its age one value, permission denial said, dead code and the duplicate app name removed | `MachinesTest`, `TileModelTest`, `CoreTest`; `ContractTiming` ties Java timing to the contract |
 | 11 | Dashboard: one `request()` with named deadlines (a timed-out switch now says so), Save devices as a machine (6c), cups settled on adoption not in render, a late cached read never overrides live state, cancelled drags end, cancel refusals said, one role-word and request-id helper, dead code removed | `web_machines.cjs` (271 checks), GUI fixtures |
 | 12 | Review fixes: a noise timeout says "Controller timed out" (Mac, popup), Mac re-reads after a Refresh during a read; GUI fixtures wait for requests instead of fixed sleeps and survive midnight | fixtures 3/3 under load |
+| 13 | Popup and Mac menu Use here posted `/api/switch` (accepted-only reply) since 71f6ffa: now the contract's `api.switch.path` (`?wait=1`), as is the dashboard overview | contract test posts the contract path (failed before) |
+| 14 | Protocol byte fixtures run by Python and Java; `error_words` (peer-text rules) in the contract; `reply_key` the one reading of a failed change reply | `tests/protocol-fixtures.json`, `ErrorKeys` |
+| 15 | `Hub.set_noise`: a noise change verified without a device read reaches `/api/state`; one BlueZ `Connected` read; named relay timeouts; `configure.py` names controllers by `LABELS`; Android tile labels from `Switcher.LABELS` | red → green test, `SingleSources` |
+| 16 | Request deadlines and the noise gap in `machine-tables.json` `timing` | `FrontEndTiming` (every port) |
+| 17 | Dashboard: one view model (`viewFromOverview`/`viewFromSnapshot`) and one renderer per region for both state sources | `web_machines.cjs` (301 checks), screenshots identical |
+| 18 | CI runs every port (JDK, node, Qt6 QML, GUI fixtures, macOS); a missing tool fails instead of skipping | `Toolchain` (`BOSE_REQUIRE_ALL`) |
 
 ## Backlog
 
 Ordered by value. Each has its reason for not being done in this run.
 
-- **Dashboard: two render paths.** `renderCups`/`renderStateCups`, `renderDevices`/`renderStateDevices`,
-  `renderControllers`/`renderStateControllers`, `headerStatus`/`stateHeader` draw the same screen from the overview
-  (Android in-app page, older controllers) and from `/api/state`. One view model fed by both would halve the render
-  code. Large, touches every GUI fixture; next round.
 - **Status line ownership.** Dashboard `message()` and popup `notice` have many writers. The scheduler serializes
   changes, so late replies no longer race in practice; a notice machine (source + expiry, like the Mac's 8 s / 30 s)
   would make the rule explicit. The dashboard's line never expires: a product call (pending).
 - **Device kind icons.** `deviceIcon` (web) and `kindOf` (QML) classify names with different regexes and fallbacks;
   one table would make them agree. Which icon a TV or tablet gets is a design call (pending).
-- **Shared protocol fixtures.** Raw packet layouts (`parse_list`, `parse_info`, `parse_noise`, command bytes) are
-  checked separately in Python and Java; one byte fixture file run by both would guard the port. Java's default
-  request timeout (5 s) and redial policy differ from Python's (4 s, EBUSY retries) on purpose for Android radios.
-- **`error_key` word rules in the contract.** The free-text rules for peer replies could be contract rows run by Python
-  and Java (`Switcher.Fail`).
 - **Popup on `/api/overview`** and **Mac interaction flags**: left on purpose (state-machines.md 6 and Backlog).
-- **`build_android.py` defaults to platform android-35**, which this PC's SDK lacks (android-36 is installed): pass
-  `--platform android-36` or change the default when the next release is built.
+- **`build_android.py` defaults to platform android-35**; a missing platform now fails listing the installed ones.
+  Change the default when the next release is built.
+- **Dashboard snapshot→overview fallback** leaves the `st`/`list` classes from snapshot mode in place (preserved
+  from before 17; harmless today since a controller does not downgrade mid-page).
 - **Checked, not a defect:** Android relay status polls wait only for the per-action Bluetooth lock (seconds), not
   the 150 s switch lock, so a switch does not starve peers.
+
+## Pending product decisions (for Yarden)
+
+Logged, not asked; the code keeps today's behaviour until decided.
+
+- **Dashboard status line expiry.** The popup and Mac menu clear their notice (Mac: 8 s, 30 s for errors); the
+  dashboard's line stays until the next message. Expire it like the Mac, or keep it?
+- **Device-kind icon for unknown names.** `deviceIcon` (web) and `kindOf` (QML) disagree on fallbacks; which icon a
+  TV, tablet or unnamed device gets decides the shared table.
+- **"No controller" refusal wording.** Python says "No controller can perform this change while retaining access…" and
+  "No controller can read the headset"; Android says "…make this change while retaining access" and "No controller
+  could read the headset". The keys are the same (`keep_one`, `unreachable`); only the detail line differs. Pick one.

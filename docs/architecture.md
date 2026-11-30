@@ -15,6 +15,9 @@ log and backlog of the cleanup that produced this file. `tests/test_architecture
 | Switch algorithm (which step runs when) | `controller.py` `Controller.switch` | `android/Switcher.java`, both run `tests/switch-contract.json` scenarios |
 | Switch texts, sources, labels, deadline | `tests/switch-contract.json` | `controller.MESSAGES`/`SOURCES`, `statemachine.LABELS`/`STEPS`, `Switcher`, `web/app.js` `MSG`, `BoseModel.messages` |
 | Front-end input machines (interact, noiser, intents, schedule) | `tests/machine-tables.json` | `web/app.js`, `linux/BoseModel.qml`, `android/Machines.java`, `mac/Machines.h` |
+| NC700 byte layouts (test cases) | `tests/protocol-fixtures.json` | run by `protocol.py` and `android/Core.java` tests |
+| Request deadlines, noise gap | `tests/machine-tables.json` `timing` | every front end (guarded: `FrontEndTiming`) |
+| Peer error words → contract key | contract `error_words` | `controller.error_key` |
 | Roles (role → device address) | each controller's private `config.json`, normalized upper-case on load and on `POST /api/roles` | not synchronized between controllers (README) |
 | Role set and labels | `statemachine.LABELS` (`ROLES`) | contract `labels` |
 
@@ -47,6 +50,10 @@ configure.py ──► controller.py ──► statemachine.py
 - **BlueZ paths (guarded):** `bluez_adapter` / `bluez_device` validate and build them.
 - **Errors:** a switch failure carries a contract key (`SwitchError`); `error_key` maps free text only for replies
   from peers and older builds, whose errors arrive as text. `error_reply` builds every refusal.
+- **Change replies:** `reply_key` is the one reading of a failed change reply (switch loop, release, contract result).
+- **Dashboard rendering:** `web/app.js` renders a view model built by `viewFromOverview` (GET /api/overview) or
+  `viewFromSnapshot` (GET /api/state). A new visible difference between the modes is a view-model field, never a
+  second renderer.
 - **macOS threading:** methods that touch IOBluetooth carry `@main_thread_on_mac`.
 
 ## Decisions
