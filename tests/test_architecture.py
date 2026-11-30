@@ -51,6 +51,16 @@ class ErrorKeys(unittest.TestCase):
             self.assertEqual(controller.error_key(e),key)
         self.assertNotRegex((ROOT/'controller.py').read_text(),r"raise ValueError\('(Both slots|Keep one|This controller is providing|No controller can)")
 
+    def test_a_change_reply_has_one_reading(self):
+        """reply_key is the one reading of a failed change reply (contract_result, the switch loop and release use it)."""
+        rk=controller.reply_key
+        self.assertEqual(rk(dict(ok=False,error_key='keep_one',detail='x'),'f'),('keep_one','x'))
+        self.assertEqual(rk(dict(reachable=False,transport=True,error='Controller unavailable: TimeoutError'),'f')[0],'timeout')
+        self.assertEqual(rk(dict(reachable=False,transport=True,error='Controller unavailable: OSError'),'f')[0],'unreachable')
+        self.assertEqual(rk(dict(ok=False,detail='Both slots are occupied',error='Couldn’t reach'),'f'),('busy','Both slots are occupied'))
+        self.assertEqual(rk(None,'Connect not confirmed'),('unverified','Connect not confirmed'))
+        self.assertEqual((ROOT/'controller.py').read_text().count("'timeout' if 'timeout' in"),1)
+
 class FrontEndWords(unittest.TestCase):
     """machine-tables.json texts and release_check texts: one wording in every front end."""
     FRONTS={'dashboard':['web/app.js'],'popup':['linux/*.qml'],'android':['android/*.java'],'mac':['mac/*.m','mac/*.h']}

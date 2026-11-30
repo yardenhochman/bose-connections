@@ -64,6 +64,14 @@ def error_key(error):
     return 'unreachable'
 def error_reply(key,detail):
     return dict(ok=False,error_key=key,error=MESSAGES['busy'] if key=='busy' else MESSAGES['errors'][key],detail=str(detail))
+def reply_key(result,fallback):
+    """(key, raw reason) of a change reply that is not a verified success: the key it names, else the words of its reason.
+    A transport failure (no reply arrived) is a timeout or unreachable, never a refusal: the peer may still be acting."""
+    result=result if isinstance(result,dict) else {}
+    raw=str(result.get('detail') or result.get('error') or result.get('message') or fallback)
+    if result.get('error_key')=='busy' or result.get('error_key') in MESSAGES['errors']:return result['error_key'],raw
+    if result.get('transport'):return ('timeout' if 'timeout' in raw.lower() else 'unreachable'),raw
+    return error_key(raw),raw
 def switch_error_key(error):
     """The key a switch step fails with: full slots met mid-switch mean the change was not verified."""
     key=error_key(error);return 'unverified' if key=='busy' else key
@@ -657,8 +665,7 @@ class Controller:
     def contract_result(self,result):
         if isinstance(result,dict) and (result.get('ok') and result.get('verified') or result.get('busy') or result.get('error_key') in MESSAGES['errors']):
             return result
-        raw=str((result or {}).get('error') or (result or {}).get('message') or 'Change not verified')
-        key=error_key(raw) if not (result or {}).get('transport') else ('timeout' if 'timeout' in raw.lower() else 'unreachable')
+        key,raw=reply_key(result,'Change not verified')
         return self.refusal(SwitchError(key,raw),None) if key=='busy' else error_reply(key,raw)
     def switch_tags(self,data,start):
         """Validate a /api/switch body; returns (source, id, target role). A refused body logs one error:invalid line."""
@@ -839,15 +846,13 @@ class Controller:
             if isinstance(result,dict) and result.get('ok') and result.get('verified') and connected(result.get('state')):
                 return self.switch_done(result['state'],end,op,audio)
             # A transport failure means the peer's reply may still be outstanding: never send another connect.
-            raw=str(error) if error else str((result or {}).get('detail') or (result or {}).get('error') or (result or {}).get('message') or 'Connect not confirmed')
-            if isinstance(result,dict) and result.get('transport'):
-                raise SwitchError('timeout' if 'timeout' in raw.lower() else 'unreachable',raw)
+            key,raw=(error_key(error),str(error)) if error else reply_key(result,'Connect not confirmed')
+            if isinstance(result,dict) and result.get('transport'):raise SwitchError(key,raw)
             # Not confirmed: exactly one fresh read decides.
             fresh=self.overview(wait_all=False,budget=max(1.0,left()))
             if connected(fresh):return self.switch_done(fresh,end,op,audio)
             check_time('Connect')
             if not fresh.get('reachable'):raise SwitchError('unreachable',raw)
-            key=error_key(error) if error else (result or {}).get('error_key') or error_key(raw)
             if key=='busy':
                 reply=self.busy_reply(fresh);op.choose(reply['slots']);return reply
             if key in ('keep_one','no_audio','audio_not_moved'):raise SwitchError(key,raw)
@@ -884,9 +889,7 @@ class Controller:
         except Exception as e:
             raise SwitchError(switch_error_key(e),str(e)) from e
         if isinstance(result,dict) and result.get('ok') and result.get('verified'):return
-        result=result if isinstance(result,dict) else {}
-        raw=str(result.get('detail') or result.get('error') or 'Release not confirmed')
-        key=result.get('error_key') if result.get('error_key') in MESSAGES['errors'] else ('timeout' if result.get('transport') and 'timeout' in raw.lower() else error_key(raw))
+        key,raw=reply_key(result,'Release not confirmed')
         raise SwitchError('unverified' if key=='busy' else key,raw)
     def known_state(self):
         last=self.last_overview;return last[1] if last else self.cached_overview()
