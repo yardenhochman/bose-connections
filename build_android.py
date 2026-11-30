@@ -15,7 +15,7 @@ sdk=Path(a.sdk).expanduser();platform=sdk/'platforms'/a.platform/'android.jar'
 versions=list((sdk/'build-tools').glob('*'))
 if not versions:p.error('Install Android SDK build-tools')
 bt=sdk/'build-tools'/a.build_tools if a.build_tools else max(versions,key=lambda v:tuple(int(x) if x.isdigit() else 0 for x in v.name.split('.')))
-if not platform.exists():p.error('Install SDK platform '+a.platform)
+if not platform.exists():p.error(f'SDK platform {a.platform} is not installed; pass --platform with one of: '+(', '.join(sorted(x.name for x in (sdk/'platforms').glob('*')))or 'none'))
 if not shutil.which('javac'):p.error('Install JDK 17+ and put javac on PATH')
 private=Path(os.environ.get('XDG_STATE_HOME',str(Path.home()/'.local/state')))/'bose-control';private.mkdir(parents=True,exist_ok=True,mode=0o700)
 password=private/'signing-password';key=private/'signing.p12'
