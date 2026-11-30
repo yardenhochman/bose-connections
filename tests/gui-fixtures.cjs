@@ -5,6 +5,8 @@ const web=path.resolve(__dirname,'../web'),fonts=path.join(web,'fonts');
 const contract=JSON.parse(fs.readFileSync(path.join(__dirname,'switch-contract.json'),'utf8')),M=contract.messages;
 const shot=(page,name,full=true)=>page.screenshot({path:path.join(artifacts,name),fullPage:full});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+// Wait for something that must happen (a request sent): bounded, so a slow machine is not a failure; never for absence.
+const until=async(ok,ms=5000)=>{const end=Date.now()+ms;while(!ok()&&Date.now()<end)await sleep(25);};
 function check(ok,text){if(!ok)throw Error(text);}
 
 // Synthetic devices only (public repo).
@@ -570,7 +572,7 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
   check(switchPosts[0].at>=posts[posts.length-1].at+600,'One request at a time: the switch starts after the noise write answered');
   states.set(scenes.macphone());await st.locator('#op').waitFor({state:'hidden'});
   switchPosts.length=0;switchHandler=async()=>({accepted:true,seq:states.snap.seq,operation:scenes.releasing().operation});
-  await st.getByRole('button',{name:/^Use here/}).click();await sleep(200);
+  await st.getByRole('button',{name:/^Use here/}).click();await until(()=>switchPosts.length>0);await sleep(200);
   check(switchPosts[0]?.body.target==='pc','Use here sends target pc: '+JSON.stringify(switchPosts[0]?.body));
   states.set(scenes.releasing());await st.locator('#op .step.active',{hasText:lbl('releasing','Mac')}).waitFor();
   check(JSON.stringify(await chips())===JSON.stringify(['Connected','Releasing…']),'Releasing chips: '+JSON.stringify(await chips()));
@@ -589,17 +591,17 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
   states.set(scenes.failed());await st.locator('#op .step.failed .why',{hasText:lbl('release_failed','Mac')}).waitFor();
   check((await st.locator('#op .step.failed .ss').textContent())==='12.0 s','Failed step shows its seconds');
   switchPosts.length=0;switchHandler=async()=>({accepted:true,seq:states.snap.seq,operation:scenes.releasing().operation});
-  await st.getByRole('button',{name:'Try again'}).click();await sleep(200);
+  await st.getByRole('button',{name:'Try again'}).click();await until(()=>switchPosts.length>0);await sleep(200);
   check(switchPosts.length===1&&switchPosts[0].body.target==='pc','Try again resends the tap once: '+JSON.stringify(switchPosts.map(p=>p.body)));
 
   // Choose: Replace Mac / Replace PC / Cancel; a choice is a new tap with replace, Cancel ends the phase
   states.set(scenes.choose());await st.getByRole('button',{name:'Replace Mac',exact:true}).waitFor();
   check(JSON.stringify(await st.locator('#op .op-choose button').allTextContents())==='["Replace Mac","Replace PC","Cancel"]','Choose buttons');
   switchPosts.length=0;switchHandler=async()=>({accepted:true,seq:states.snap.seq,operation:scenes.choose().operation});
-  await st.getByRole('button',{name:'Replace Mac',exact:true}).click();await sleep(200);
+  await st.getByRole('button',{name:'Replace Mac',exact:true}).click();await until(()=>switchPosts.length>0);await sleep(200);
   check(switchPosts.length===1&&switchPosts[0].body.target==='phone'&&switchPosts[0].body.replace===DEV.mac.address,'Replace payload '+JSON.stringify(switchPosts[0]?.body));
   states.set(scenes.choose());await st.getByRole('button',{name:'Cancel',exact:true}).waitFor();
-  cancels.length=0;await st.getByRole('button',{name:'Cancel',exact:true}).click();await sleep(200);
+  cancels.length=0;await st.getByRole('button',{name:'Cancel',exact:true}).click();await until(()=>cancels.length>0);await sleep(200);
   check(cancels.length===1,'Cancel posts /api/switch/cancel');
   // A cancel the controller refuses, or never answers, is said in the status line
   cancelHandler=async()=>({status:409,json:{error:'Nothing to cancel'}});await st.getByRole('button',{name:'Cancel',exact:true}).click();
