@@ -78,5 +78,34 @@
      "expect": {"outcome": "error", "error_key": "unreachable", "text": "messages.errors.unreachable"}},
     {"name": "timeout", "start": ["other1"], "headset": ["hang"],
      "expect": {"outcome": "error", "error_key": "timeout", "text": "messages.errors.timeout"}}
-  ]
+   ],
+  "error_words": {
+    "about": "Free text from peers and older builds, matched to a contract error key by its words (controller.error_key); the first matching rule wins, case does not matter, no match is unreachable. Only Python maps text: Java carries the key in Switcher.Fail and answers unreachable for any other exception.",
+    "rows": [
+    ["Both slots are occupied", "busy"],
+    ["both SLOTS are full", "busy"],
+    ["Both slots are taken, keep one phone, PC or Mac connected", "busy"],
+    ["Keep one phone, PC or Mac connected for control", "keep_one"],
+    ["Retaining access to the controller", "keep_one"],
+    ["providing access to the headset", "keep_one"],
+    ["Took too long: timed out", "timeout"],
+    ["Request TIMED OUT", "timeout"],
+    ["Connect timeout", "timeout"],
+    ["timeout waiting for the headset: not verified", "timeout"],
+    ["timed out, no acknowledgement", "timeout"],
+    ["No audio from the headphones", "no_audio"],
+    ["Connected, but no audio", "no_audio"],
+    ["no audio: change not verified", "no_audio"],
+    ["Change not verified. Refresh", "unverified"],
+    ["Headset did not confirm the change", "unverified"],
+    ["Headset did not acknowledge the command", "unverified"],
+    ["No acknowledgement; verify state without repeating the command", "unverified"],
+    ["Noise-control change was not verified; refresh before retrying", "unverified"],
+    ["Couldn’t reach the headphones", "unreachable"],
+    ["No controller can make this change", "unreachable"],
+    ["Headset rejected command 4.1", "unreachable"],
+    ["", "unreachable"],
+    ["Something nobody has seen", "unreachable"]
+    ]
+  }
 }
