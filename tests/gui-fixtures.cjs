@@ -470,14 +470,18 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
  await sw.getByText(M.ok,{exact:true}).waitFor({timeout:5000});
  check(switchPosts.length===1&&wroteAt>0&&switchPosts[0].at>=wroteAt,'The queued Use here is sent once, after the noise write answered');
  check(await sw.locator('.cup',{hasText:'Desktop PC'}).count()===1,'Use here landed');
- // Android WebView: the bridge's switchHere is used when present, with the same reply shape
- await sw.addInitScript(()=>{window.__switched=[];window.Android={request:(id,p,d)=>fetch(p,d?{method:'POST',headers:{'Content-Type':'application/json'},body:d}:{}).then(r=>r.text()).then(t=>window.finishRequest(id,t)),
-  switchHere:(id,body)=>{window.__switched.push(JSON.parse(body));setTimeout(()=>window.finishRequest(id,JSON.stringify({ok:false,error_key:'timeout',error:'Took too long to switch'})),300);},settings:()=>{}};});
+ // Android WebView: the real bridge (ConnectionsActivity.Bridge) has only request(); Core.dispatch matches exact paths
+ await sw.addInitScript(()=>{window.__switched=[];window.__paths=[];const known=['/api/cached','/api/status','/api/overview','/api/switch','/api/override','/api/roles'];
+  const reply=(id,o)=>window.finishRequest(id,JSON.stringify(o));
+  window.Android={request:(id,p,d)=>{window.__paths.push(p);if(!known.includes(p))return setTimeout(()=>reply(id,{error:'Unknown request'}),0);
+   if(p==='/api/switch'){window.__switched.push(JSON.parse(d));return setTimeout(()=>reply(id,{ok:false,error_key:'timeout',error:'Took too long to switch'}),300);}
+   fetch(p,d?{method:'POST',headers:{'Content-Type':'application/json'},body:d}:{}).then(r=>r.text()).then(t=>window.finishRequest(id,t));},settings:()=>{}};});
  cur=overview([DEV.phone.address]);switchPosts.length=0;await sw.goto(base);await sw.getByText('Live · just now').waitFor();
  await sw.getByRole('button',{name:/^Use here/}).click();await sw.locator('#message.pend',{hasText:M.pending}).waitFor({timeout:250});
  await sw.getByText(M.errors.timeout+M.retry_hint,{exact:true}).waitFor();
  const bridged=await sw.evaluate(()=>window.__switched);
- check(bridged.length===1&&bridged[0].source==='android-app'&&!switchPosts.length,'Android bridge switchHere: '+JSON.stringify(bridged));
+ check(bridged.length===1&&bridged[0].source==='android-app'&&!switchPosts.length,'Android bridge switch: '+JSON.stringify(bridged));
+ check((await sw.evaluate(()=>window.__paths)).every(p=>!p.includes('?')),'The Android bridge gets bare paths (Core.dispatch matches exactly)');
  await sw.close();
 
  // ---- Shared state machine: GET /api/state long-poll (docs/state-machine.md §3), rendered as-is ----

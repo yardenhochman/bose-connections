@@ -337,7 +337,7 @@ function failure(message,extra){return Object.assign(new Error(message),extra);}
 function request(path,{body,timeout=deadlineFor(path,body)}={}){
  if(window.Android){return new Promise((resolve,reject)=>{const id=String(++seq);const timer=setTimeout(()=>{bridgeCalls.delete(id);reject(failure(TIMED_OUT,{timedOut:true}));},timeout);
   bridgeCalls.set(id,{resolve:r=>{clearTimeout(timer);if(r.error)reject(failure(r.error,{reply:r}));else resolve(r);}});const json=body?JSON.stringify(body):'';
-  if(path.split('?')[0]==='/api/switch'&&body&&typeof Android.switchHere==='function')Android.switchHere(id,json);else Android.request(id,path,json);});}
+  Android.request(id,path.split('?')[0],json);});} // in-process: Core.dispatch matches bare paths and always waits
  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),timeout);
  return fetch(path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},cache:body?undefined:'no-store',body:body?JSON.stringify(body):undefined,signal:abort.signal})
   .then(async r=>{const d=await r.json().catch(()=>null);if(!r.ok||!d||d.error)throw failure(d?.error||'Request failed',{status:r.status,reply:d});return d;})
