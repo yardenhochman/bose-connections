@@ -5,8 +5,8 @@ const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('ass
 const src=fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8');
 const block=src.slice(src.indexOf('// ---- machines:begin'),src.indexOf('// ---- machines:end'));
 assert(block.length>100,'machines block not found in web/app.js');
-const M={};vm.runInNewContext(block+';Object.assign(M,{IDLE,interact,tapper,foldAccepted,linker,noiser,noiseShown,intents,intentKey,schedule,overlaySlots,rolesSaver,releaseCheck,releaseText,settleSlots});',{M});
-const {IDLE,interact,tapper,foldAccepted,linker,noiser,noiseShown,intents,intentKey,schedule,overlaySlots,rolesSaver,releaseCheck,releaseText,settleSlots}=M;
+const M={};vm.runInNewContext(block+';Object.assign(M,{IDLE,interact,tapper,foldAccepted,linker,noiser,noiseShown,intents,intentKey,schedule,overlaySlots,rolesSaver,releaseCheck,releaseText,settleSlots,viewFromOverview,viewFromSnapshot,overviewFrom,reasonWord});',{M});
+const {IDLE,interact,tapper,foldAccepted,linker,noiser,noiseShown,intents,intentKey,schedule,overlaySlots,rolesSaver,releaseCheck,releaseText,settleSlots,viewFromOverview,viewFromSnapshot,overviewFrom,reasonWord}=M;
 const tables=JSON.parse(fs.readFileSync(path.join(__dirname,'machine-tables.json'),'utf8'));
 // A shared table names values by key (tests/machine-tables.json); resolve them into objects.
 function resolve(t,o){if(typeof o==='string'&&t.values&&o in t.values)return t.values[o];if(Array.isArray(o))return o.map(x=>resolve(t,x));if(o&&typeof o==='object'){const r={};for(const [k,v] of Object.entries(o))r[k]=resolve(t,v);return r;}return o;}
@@ -137,4 +137,61 @@ const verified=[{address:A2,st:'connected'}];overlaySlots(verified,{action:'disc
  eq(settleSlots(['AA','BB'],[]),[null,null],'nothing connected');
  eq(settleSlots(order,undefined),[null,null],'no device list');
  eq(order,['AA','BB'],'the input order is not changed');}
+// View models (docs/state-machines.md 17c): one plain object per screen from either source, drawn by one renderer.
+{const PC='AA',PH='CC',MAC='BB',TV='DD',now=Date.now(),roles={pc:PC,phone:PH,mac:MAC};
+ const dv=(a,name,c)=>({address:a,name,connected:c});
+ const ovw=(o={})=>({here:'pc',reachable:true,cached:false,observed:Math.floor(now/1000),battery:80,noise:null,roles,
+  devices:[dv(PC,'Desktop PC',true),dv(PH,'Android phone',true),dv(MAC,'MacBook Pro',false),dv(TV,'Living room TV',false)],
+  controllers:[{controller:'pc',reachable:true},{controller:'phone',reachable:true},{controller:'mac',reachable:false,error:'Controller unavailable: TimeoutError'}],...o});
+ const oc=(o={})=>({order:[PC,PH],flight:null,queued:null,choosing:null,offer:null,now,receivedAt:now,...o});
+ const sl=(a,role,label,name,state,x={})=>({address:a,role,label,name,state,...x});
+ const snp=(o={})=>({seq:1,headset:{reachable:true,via:'pc',read_age:1,battery:80,controllers:[{id:'pc',state:'here'},{id:'phone',state:'available'},{id:'mac',state:'offline',reason:'Controller unavailable: TimeoutError'}],...o.headset},
+  slots:o.slots||[sl(PC,'pc','PC','Desktop PC','connected'),sl(PH,'phone','Phone','Android phone','connected')],
+  devices:o.devices||[sl(MAC,'mac','Mac','MacBook Pro','disconnected'),sl(TV,null,'Living room TV','Living room TV','disconnected')],operation:o.operation||null});
+ const sc=(o={})=>({here:'pc',link:'live',running:false,op:null,source:'web',now:now/1000,elapsed:0,flight:null,queued:null,choosing:null,...o});
+ const facts=c=>c.map(({head,slotAge,...r})=>r); // the cup minus its head (a plain light in overview mode, a chip from the snapshot)
+ // Overview: live, both slots full; the header forms shrink from the long one; the controllers line names this PC "here".
+ {const v=viewFromOverview(ovw(),oc());
+  eq(v.header,{dot:'led',countHidden:false,forms:[['2 of 2 connected','Live · just now'],['2 of 2','Live · just now'],['2 of 2','Live']]},'overview header: live forms');
+  eq(v.cups.map(c=>[c.name,c.icon,c.tag,c.act,c.head]),[['Desktop PC','desktop',{text:'This PC',here:true},'disconnect',{led:'led',word:'Connected'}],['Android phone','phone',{text:'Phone'},'disconnect',{led:'led',word:'Connected'}]],'overview cups');
+  eq(v.devices.rows.map(r=>[r.name,r.sub.text,r.btn.on]),[['MacBook Pro','Saved · not connected · Mac','connect'],['Living room TV','Saved · not connected','connect']],'overview rows: Connect per saved device');
+  eq(v.controllers,{list:false,items:[['PC','here'],['Phone','available'],['Mac','no answer']]},'overview controllers');
+  eq([v.here.text,v.choice,'op' in v,v.chips],['Use here',null,false,false],'overview: Use here, no choice, no operation card (left as drawn)');}
+ // Overview: Connect with both slots full asks which cup it replaces; the cups become Replace targets.
+ {const v=viewFromOverview(ovw(),oc({choosing:MAC}));
+  eq([v.choice.text,v.cups.map(c=>[c.act,c.for]),v.devices.rows[0].btn.on,v.devices.rows[0].sub.text],['Both slots are in use. Choose which connection MacBook Pro replaces.',[['target',MAC],['target',MAC]],'unchoose','Choose a slot above to replace'],'overview slot choice');}
+ // Overview: a connect in flight into the free cup draws there and leaves the list; a queued disconnect is a dotted cup.
+ {const v=viewFromOverview(ovw({devices:[dv(PC,'Desktop PC',true),dv(PH,'Android phone',false),dv(MAC,'MacBook Pro',false)]}),oc({order:[PC,null],flight:{action:'connect',address:MAC},queued:{action:'disconnect',address:PC}}));
+  eq(v.cups.map(c=>[c.name,c.act,c.pend&&c.pend.queued,c.head.word]),[['Desktop PC','pend',true,'Disconnects next'],['MacBook Pro','pend',false,'Connecting…']],'overview pending cups');
+  eq(v.devices.rows.map(r=>r.name),['Android phone'],'a device connecting in its cup leaves the list');}
+ // Overview: cached and checked (no controller reached the headset): last-known words, no count, unknown cups.
+ {const v=viewFromOverview(ovw({reachable:false,cached:true,checked:true,observed:null}),oc({order:[null,null]}));
+  eq([v.header.countHidden,v.header.forms,v.cups.map(c=>[c.cls,c.head.word,c.name])],[true,[['','Not reachable · last known earlier'],['','last known earlier']],[['unknown','Unknown','Not known'],['unknown','Unknown','Not known']]],'overview unreachable');}
+ // Snapshot: chips, a role device is a switch target (Move to), the mac reason, the operation card's steps.
+ {const op={target:'mac',phase:'releasing',started_at:now/1000-2,source:'desk',steps:[{name:'reading',label:'Checking the headphones',state:'done',seconds:0.4},{name:'releasing',label:'Releasing Phone',state:'active',since:now/1000-1},{name:'connecting',label:'Connecting Mac',state:'pending'}],result:null};
+  const v=viewFromSnapshot(snp(),sc({op,running:true}));
+  eq(v.header,{dot:'led pending',forms:[['2 of 2 connected','Live via this PC · read just now'],['2 of 2','Live via this PC · read just now'],['2 of 2','via this PC · read just now'],['2 of 2','via this PC'],['2 of 2','Live']]},'snapshot header');
+  eq(v.cups.map(c=>c.head),[{chip:'chip ok',led:'led',word:'Connected',age:null},{chip:'chip ok',led:'led',word:'Connected',age:null}],'snapshot chips');
+  eq(v.devices.rows.map(r=>[r.name,r.btn.on,r.btn.text||null]),[['MacBook Pro','switch','Move to Mac'],['Living room TV','connect','Connect']],'snapshot rows: role devices move, others connect');
+  eq(v.controllers,{list:false,title:'Controllers',items:[['PC','reads the headset'],['Phone','available'],['Mac','no answer']]},'snapshot controllers');
+  eq([v.here.hidden,v.op.title,v.op.src,v.op.steps.map(x=>[x.state,x.label,x.time&&x.time.text])],[true,'Moving to the Mac','Started on the desk bar',[['done','Checking the headphones','0.4 s'],['active','Releasing Phone…','1.0 s'],['pending','Connecting Mac',null]]],'snapshot operation card');}
+ // Snapshot: headset out of reach: unknown cups carry their age; a long reason turns the controllers into a list.
+ {const v=viewFromSnapshot(snp({headset:{reachable:false,read_age:90,controllers:[{id:'pc',state:'offline',reason:'Headset is not connected to this PC'}]},slots:[{state:'unknown',age:30},sl(PH,'phone','Phone','Android phone','unknown',{age:30})],devices:[]}),sc({elapsed:30}));
+  eq([v.header.dot,v.header.forms[0]],['led idle',['','Not reachable · last read 2 min ago']],'snapshot unreachable header');
+  eq(v.cups.map(c=>[c.empty,c.head.word,c.head.age,c.slotAge,c.act||null]),[[true,'Unknown',{raw:30,text:'1 min ago'},{raw:30,text:'1 min ago'},null],[false,'Unknown',{raw:30,text:'1 min ago'},{raw:30,text:'1 min ago'},'stale']],'unknown cups with their age');
+  eq(v.controllers,{list:true,title:'No controller reaches the headset',items:[['PC','Headset is not connected to this PC']]},'per-controller reasons as a list');
+  eq(viewFromSnapshot(snp({headset:{reachable:false}}),sc({link:'lost'})).header,{dot:'led checking',forms:[['','Reconnecting to the controller…']]},'lost link');}
+ // The same headset facts from either source give the same cups and devices (apart from the head: light vs chip).
+ {const ov=ovw({devices:[dv(PC,'Desktop PC',true),dv(PH,'Android phone',true),dv(TV,'Living room TV',false)]});
+  const sn=snp({devices:[sl(TV,null,'Living room TV','Living room TV','disconnected')]});
+  for(const [why,o,s] of [['idle',{},{}],['choosing TV',{choosing:TV},{choosing:TV}],['disconnect in flight',{flight:{action:'disconnect',address:PH}},{flight:{action:'disconnect',address:PH}}],
+   ['queued replace',{queued:{action:'connect',address:TV,replace:PC}},{queued:{action:'connect',address:TV,replace:PC}}]]){
+   const a=viewFromOverview(ov,oc(o)),b=viewFromSnapshot(sn,sc(s));
+   eq(facts(b.cups),facts(a.cups),'same facts, same cups: '+why);eq([b.devices.rows,b.devices.empty?.title],[a.devices.rows,a.devices.empty?.title],'same facts, same devices: '+why);}
+  // the one wording the modes keep apart: the overview line points at the cups above it
+  eq([viewFromOverview(ov,oc({queued:{action:'connect',address:TV,replace:PC}})).devices.empty.text,viewFromSnapshot(sn,sc({queued:{action:'connect',address:TV,replace:PC}})).devices.empty.text],['Disconnect one above to free a slot.','Disconnect one to free a slot.'],'empty-list hint per mode');
+  const a=viewFromOverview(ov,oc()),b=viewFromSnapshot(sn,sc());
+  eq([a.cups.map(c=>c.head.word),b.cups.map(c=>c.head.word)],[['Connected','Connected'],['Connected','Connected']],'same words in the heads');}
+ eq([reasonWord('Controller unavailable: ConnectionRefusedError'),reasonWord(''),reasonWord('Controller unavailable: OSError'),reasonWord('Headset is not connected to this Mac')],['app not running','offline','offline','Headset is not connected to this Mac'],'reason words');
+ eq(overviewFrom(snp(),'pc').roles,{pc:PC,phone:PH,mac:MAC},'snapshot roles');}
 console.log(`web machines: ${n} transitions checked`);

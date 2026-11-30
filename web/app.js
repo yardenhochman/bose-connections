@@ -138,10 +138,168 @@ function settleSlots(order,devices){
  for(const a of connected)if(!next.includes(a)){const i=next.indexOf(null);if(i>=0)next[i]=a;}
  return next;
 }
-// ---- machines:end ----
-const $=id=>document.getElementById(id);
+// ---- View models (docs/state-machines.md 17c). One plain object per screen, built by a pure function from either source
+// and drawn by one renderer per region: viewFromOverview reads GET /api/overview (the legacy link: Android page, Mac
+// popover and window, older controllers), viewFromSnapshot the GET /api/state snapshot (the PC hub). What only one source
+// has is a field: an undefined region (op in overview mode, choice in snapshot mode) is left as drawn.
+// {header:{dot,countHidden?,forms:[[count,status]]}, here:{hidden,pressed,queued,busy,text,aria}, choice, op, chips,
+//  cups:[{n,empty,cls,head:{chip?,led,word,age?},slotAge,address,icon,name,tag:{text,here},act,pend,for}],
+//  devices:{empty:{title,text}}|{rows:[{address,icon,name,sub:{text,cls,led,age,prefix},btn}]},
+//  controllers:null|{list,title,items:[[label,word]]}}
 const labels={pc:'PC',phone:'Phone',mac:'Mac'};
 const roleIds=['pc','phone','mac'];
+const MSG={pending:'Connecting…',replacing:'Replacing {label}…',ok:'Playing on Bose 700',busy:'Both slots busy · choose one to replace',replace:'Replace {label}',retry_hint:' · tap to retry',
+ errors:{unreachable:'Couldn’t reach the headphones',timeout:'Took too long to switch',unverified:'The headphones didn’t confirm the switch',keep_one:'Can’t replace that one: keep a phone, PC or Mac connected',no_audio:'Connected, but no sound from the headphones',audio_not_moved:'Headphones connected, but PC audio didn’t switch',forgotten:'The headphones forgot this PC · hold their Bluetooth button until “Ready to connect”'}};
+const QUEUED_HERE='Use here queued · tap to cancel';
+const SOURCE_WORDS={desk:'the desk bar',couch:'the couch',web:'the dashboard','mac-popover':'the Mac','mac-menu':'the Mac','android-app':'the phone','android-tile':'the phone',omarchy:'the PC popup',repair:'a re-pair'};
+const CHIP={connected:['Connected','ok'],connecting:['Connecting…','pending'],releasing:['Releasing…','pending'],disconnecting:['Disconnecting…','pending'],free:['Free','idle'],unknown:['Unknown','idle'],disconnected:['Not connected','idle']};
+function roleWord(role){return role==='phone'?'phone':labels[role];}
+function theRole(role,here){return role===here?'this '+roleWord(role):'the '+(roleWord(role)||'device');}
+function roleIn(roles,address){return roleIds.find(k=>(roles||{})[k]===address);}
+function iconOf(name,role){if(role==='pc')return 'desktop';if(role==='phone')return 'phone';if(role==='mac')return 'laptop';const n=(name||'').toLowerCase();if(/\btv\b|television/.test(n))return 'tv';if(/phone|pixel|galaxy|iphone/.test(n))return 'phone';if(/mac|book|laptop/.test(n))return 'laptop';if(/\bpc\b|desktop/.test(n))return 'desktop';return 'device';}
+function clock(epoch){return new Date(epoch*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});}
+// Older than today: say the day too, so a days-old slot view never reads as current.
+function stamp(epoch){const d=new Date(epoch*1000);return d.toDateString()===new Date().toDateString()?clock(epoch):d.toLocaleDateString([],{weekday:'short',day:'numeric',month:'short'})+' '+clock(epoch);}
+function agoText(sec){if(sec==null)return '';if(sec<3)return 'just now';if(sec<60)return `${Math.round(sec)} s ago`;if(sec<3600)return `${Math.round(sec/60)} min ago`;return 'at '+clock(Date.now()/1000-sec);}
+function secs(v){return (Math.round(v*10)/10).toFixed(1)+' s';}
+// Words for a slot drawn as an intended result: in flight (sent, waiting for the headset) or queued (not sent yet).
+function pendWords(s){
+ if(s.pend==='queued')return s.st==='disconnecting'?'Disconnects next':s.here?'Moves here next':'Connects next';
+ return s.st==='disconnecting'?'Disconnecting…':s.st==='releasing'?'Releasing…':s.here?'Moving here…':'Connecting…';
+}
+// Why a controller cannot read the headset, in a word or two (state-machine.md §1 "unreachable": each controller's reason).
+function reasonWord(reason){
+ const e=String(reason||'');
+ if(/ConnectionRefused/.test(e))return 'app not running';
+ if(/Timeout|timed out/i.test(e))return 'no answer';
+ if(!e||/^Controller unavailable/.test(e))return 'offline';
+ return e;
+}
+// The legacy overview shape of a snapshot, so ANC, settings and per-row Connect keep their existing code.
+function overviewFrom(s,here){
+ const h=s.headset||{},slots=(s.slots||[]).filter(x=>x.address),seen=new Set(slots.map(x=>x.address));
+ const all=[...slots,...(s.devices||[]).filter(d=>d.address&&!seen.has(d.address))];
+ const roles={};for(const d of all)if(roleIds.includes(d.role))roles[d.role]=d.address;
+ return {here,reachable:!!h.reachable,cached:!h.reachable,battery:h.battery??null,noise:h.noise||null,roles,observed:null,
+  devices:all.map(d=>({address:d.address,name:d.name||d.label||'Device',connected:d.state==='connected'||d.state==='releasing'})),controllers:[]};
+}
+const NO_DEVICES={title:'No saved devices found',text:'Pair your devices in the headset’s Bluetooth settings.'},UNAVAILABLE={title:'Headset unavailable',text:'Turn on the headset and keep it near one of your controllers.'};
+function devName(devs,a){return devs.find(d=>d.address===a)?.name||'device';}
+// The device part of a cup: x an overlaid slot (pend set), d {address,name,role,icon}. pend: what the pending part draws.
+function cupDevice(x,i,d,here,devs){
+ const tag=x.replacing?{text:`Replacing ${devName(devs,x.replacing)}`}:d.role&&d.role===here?{text:'This '+roleWord(d.role),here:true}:{text:labels[d.role]||''};
+ return {n:i+1,empty:false,address:d.address,icon:d.icon,name:d.name,tag,
+  pend:x.pend?{queued:x.pend==='queued',leaving:x.st!=='connecting',words:pendWords(x),aria:`Cancel the queued ${x.st==='disconnecting'?'disconnect of':'connection of'} ${d.name}`}:null};
+}
+const connectBtn=(address,name)=>({cls:'btn connect',text:'Connect',live:true,aria:`Connect ${name}`,on:'connect',arg:address});
+const pressedBtn=name=>({cls:'btn connect pressed',text:'Connect',pressed:true,aria:`Connect ${name}`,on:'unchoose'});
+// s: the overview; c: {order: cup order (settleSlots), flight, queued, choosing, offer, now and receivedAt (ms)}.
+function viewFromOverview(s,c){
+ const devs=s.devices||[],roles=s.roles||{},reachable=!!s.reachable,live=reachable&&!s.cached,unreach=!!(s.cached&&s.checked);
+ const find=a=>devs.find(d=>d.address===a),f=c.flight,q=c.queued;
+ // One line under the title: forms from longest to shortest (the renderer drops words, never the time, until it fits).
+ const t=s.observed?s.observed*1000:c.receivedAt,sec=Math.max(0,(c.now-t)/1000),m=Math.round(sec/60);
+ const ago=sec<60?'just now':m<60?`${m} min ago`:`at ${clock(t/1000)}`,slots=`${devs.filter(d=>d.connected).length} of 2`,known='last known '+(s.observed?stamp(s.observed):'earlier');
+ const header={dot:live?'led':'led idle',countHidden:!(s.cached||reachable)||!devs.length||unreach,
+  forms:unreach?[['','Not reachable · '+known],['',known]]:s.cached?[[slots,known]]:reachable?[[slots+' connected','Live · '+ago],[slots,'Live · '+ago],[slots,'Live']]:[[slots,'Headset not reachable']]};
+ const hereAddr=roles[s.here],mine=!!f?.here,waitHere=q?.action==='here';
+ const here=!hereAddr?{hidden:true}:{hidden:false,pressed:mine,queued:waitHere&&!mine,busy:String(mine),text:mine?(f.replace?MSG.replacing.replace('{label}',f.label):MSG.pending):waitHere?QUEUED_HERE:'Use here'};
+ if(hereAddr)here.aria=mine?here.text:waitHere?'Cancel the queued Use here':'Use here: move the headphones to this '+(roleWord(s.here)||'device');
+ const target=c.choosing&&find(c.choosing);
+ const choice=c.offer?{slots:c.offer,text:MSG.busy}:target?{text:`Both slots are in use. Choose which connection ${target.name} replaces.`}:null;
+ const over=overlaySlots(c.order.map(a=>({address:a,st:a?'connected':'free'})),f,q);
+ const cups=over.map((x,i)=>{
+  const dd=x.address?find(x.address):null;
+  if(!dd){const last=s.cached&&!unreach;return {n:i+1,empty:true,cls:live?'open':'unknown',head:{led:'led idle',word:live?'Open':last?'Last known':'Unknown'},name:live||last?'Open slot':'Not known',tag:{text:live?'Connect a saved device':last?'Refresh to check':'Headset not reachable'}};}
+  const role=roleIn(roles,dd.address),aim=!!c.choosing&&x.st==='connected'&&!x.pend,word=s.cached?'Last known':'Connected';
+  const cup=cupDevice(x,i,{address:dd.address,name:dd.name,role,icon:iconOf(dd.name,role)},s.here,devs);
+  cup.head=x.pend?{led:x.pend==='queued'?'led queued':'led pending',word:pendWords(x)}:{led:s.cached&&!aim?'led idle':'led',word};
+  cup.act=x.pend?'pend':aim?'target':'disconnect';if(aim)cup.for=c.choosing;return cup;
+ });
+ let devices;
+ if(!devs.length)devices={empty:reachable?NO_DEVICES:UNAVAILABLE};
+ else{
+  // a device being connected already shows in its cup as pending, so it leaves the list until the change settles or reverts
+  const inCup=new Set(over.filter(x=>x.pend&&x.st==='connecting').map(x=>x.address));
+  const saved=devs.filter(d=>!d.connected&&!(f?.action==='connect'&&f.address===d.address)&&!inCup.has(d.address));
+  devices=!saved.length?{empty:{title:'Every saved device holds a slot',text:'Disconnect one above to free a slot.'}}:{rows:saved.map(d=>{
+   const role=roleIn(roles,d.address),row={address:d.address,icon:iconOf(d.name,role),name:d.name};
+   // queued with no cup to draw it in: it asks on release
+   if(q?.action==='connect'&&q.address===d.address)return {...row,sub:{text:'Connects next · asks which slot to replace',cls:'pend'},btn:{cls:'btn connect queued',ring:true,aria:`Cancel the queued connect of ${d.name}`,on:'cancel'}};
+   if(c.choosing===d.address)return {...row,sub:{text:'Choose a slot above to replace',cls:'pend'},btn:pressedBtn(d.name)};
+   return {...row,sub:{text:`Saved · not connected${role?' · '+labels[role]:''}`},btn:connectBtn(d.address,d.name)};
+  })};
+ }
+ // The controller serving this page is here whenever it just read the headset live, whatever its own list says.
+ const list=s.controllers||[],hereLive=!!(s.here&&live);
+ const word=(id,k)=>!k?'not set up':k.reachable?'available':k.checking?(find(roles[id])?.connected?'connected':'checking…') // its device in a slot: plainly connected
+  :k.link===false?'not connected':(e=>e&&!/Controller unavailable/.test(e)?'can’t reach headset':reasonWord(e))(String(k.error||''));
+ const controllers=!list.length&&!hereLive?null:{list:false,items:roleIds.map(id=>{const k=list.find(x=>x.controller===id);return [labels[id],id===s.here&&(hereLive||k?.reachable!==false)?'here':word(id,k)];})};
+ return {header,here,choice,chips:false,cups,devices,controllers};
+}
+// snap: the GET /api/state snapshot; c: {here (the controller serving this page), link, running (an operation runs), op
+// (the operation shown), source, now (server s), elapsed (s since the snapshot arrived), flight, queued, choosing}.
+function viewFromSnapshot(snap,c){
+ const h=snap.headset||{},o=overviewFrom(snap,c.here),f=c.flight,q=c.queued,all=snap.slots||[];
+ const n=all.filter(x=>x.state==='connected').length,age=h.read_age==null?null:h.read_age+c.elapsed,read=agoText(age);
+ const via=h.via?(h.via===c.here?'this '+roleWord(h.via):labels[h.via]||h.via):'a controller';
+ const header={dot:c.link==='lost'?'led checking':c.running?'led pending':h.reachable?'led':'led idle',
+  forms:c.link==='lost'?[['','Reconnecting to the controller…']]:!h.reachable?[['','Not reachable'+(age!=null?' · last read '+read:'')],['','Not reachable']]
+   :[[`${n} of 2 connected`,`Live via ${via} · read ${read}`],[`${n} of 2`,`Live via ${via} · read ${read}`],[`${n} of 2`,`via ${via} · read ${read}`],[`${n} of 2`,`via ${via}`],[`${n} of 2`,'Live']]};
+ const waitHere=q?.action==='switch'&&q.target===c.here;
+ const here={hidden:!o.roles[c.here]||!!c.op,pressed:false,queued:waitHere,busy:null,text:waitHere?QUEUED_HERE:'Use here',aria:waitHere?'Cancel the queued Use here':'Use here: move the headphones to '+theRole(c.here,c.here)};
+ const raw=all.slice(0,2);while(raw.length<2)raw.push({state:'free'});
+ // This page's Connect / Disconnect in flight (POST /api/override) and its queued intent, drawn over the controller's slots.
+ const over=overlaySlots(raw.map(x=>({...x,st:x.state})),f,q);
+ const cups=over.map((x0,i)=>{
+  const st=x0.st,addr=x0.address;
+  // the controller's own connecting / releasing marks are in flight too
+  const pend=x0.pend||(st==='connecting'||st==='releasing'?'flight':null),x={...x0,pend};
+  const [word,tone]=CHIP[st]||CHIP.unknown,stale=st==='unknown'&&x.age!=null?{raw:x.age,text:agoText(x.age+c.elapsed)}:null;
+  const head=pend?{chip:'chip '+(pend==='queued'?'queued':'pending'),led:'led '+(pend==='queued'?'queued':'pending'),word:pendWords(x)}
+   :{chip:'chip '+tone,led:'led'+(tone==='ok'?'':tone==='pending'?' pending':' idle'),word,age:stale};
+  if(!addr){const unk=st==='unknown';return {n:i+1,empty:true,cls:unk?'unknown':'open',head,slotAge:stale,name:unk?'Not known':'Open slot',tag:{text:unk?'Headset not reachable':'Connect a saved device'}};}
+  const was=addr===x.was,nm=was?x.name||x.label:devName(o.devices,addr);
+  const cup=cupDevice(x,i,{address:addr,name:nm||'Device',role:was?x.role:roleIn(o.roles,addr),icon:iconOf(nm,roleIn(o.roles,addr))},c.here,o.devices);
+  const aim=!!c.choosing&&st==='connected'&&!pend;
+  cup.head=head;cup.slotAge=stale;cup.act=pend?'pend':aim?'target':st==='connected'?'disconnect':'stale';if(aim)cup.for=c.choosing;return cup;
+ });
+ const inSlot=new Set(all.filter(x=>x.address).map(x=>x.address)),inCup=new Set(over.filter(x=>x.pend&&x.st==='connecting').map(x=>x.address));
+ const rows=(snap.devices||[]).filter(d=>d.address&&!inSlot.has(d.address)&&!(f?.action==='connect'&&f.address===d.address)&&!inCup.has(d.address));
+ const devices=!rows.length?{empty:inSlot.size?{title:'Every saved device holds a slot',text:'Disconnect one to free a slot.'}:h.reachable?NO_DEVICES:UNAVAILABLE}:{rows:rows.map(d=>{
+  const role=roleIds.includes(d.role)?d.role:null,name=d.name||d.label||'Device',choosingHere=c.choosing===d.address;
+  const waiting=!!role&&(q?.action==='switch'&&q.target===role||q?.action==='here'&&role===c.here);
+  const sub=choosingHere?{text:'Choose a slot above to replace',cls:'pend'}:waiting?{text:'Queued · goes next',led:'queued',cls:'pend queued'}:d.state==='connecting'?{text:'Connecting…',cls:'pend'}
+   :d.state==='unknown'?{text:'Unknown · '+agoText((d.age??0)+c.elapsed),...(d.age!=null?{age:d.age,prefix:'Unknown · '}:{})}:{text:`Saved · not connected${role?' · '+labels[role]:''}`};
+  // A role device is a switch target: the controller releases a slot if needed (keeping the phone) and connects it.
+  const btn=role?{cls:waiting?'btn connect queued':'btn connect',sw:true,on:'switch',arg:role,...(waiting?{ring:true,aria:`Cancel the queued move to ${theRole(role,c.here)}`}:{text:role===c.here?'Use here':'Move to '+roleWord(role),aria:`Move the headphones to ${theRole(role,c.here)}`})}
+   :choosingHere?pressedBtn(name):connectBtn(d.address,name);
+  return {address:d.address,icon:iconOf(d.name,roleIn(o.roles,d.address)),name,sub,btn};
+ })};
+ // Per controller: whether it reads the headset now, or why not; a long reason (or none reaches it) makes it a list.
+ const ctl=(h.controllers||[]).filter(k=>roleIds.includes(k.id)),word=k=>k.state==='here'?'reads the headset':k.state==='available'?'available':reasonWord(k.reason);
+ const controllers=!ctl.length?null:{list:!(h.reachable&&!ctl.some(k=>k.state==='offline'&&k.reason&&reasonWord(k.reason).length>16)),title:h.reachable?'Controllers':'No controller reaches the headset',items:ctl.map(k=>[labels[k.id],word(k)])};
+ // What the controller's state shows now, so the next move after a failed switch is obvious.
+ const held=all.filter(x=>x.state==='connected').map(x=>x.role===c.here?'this '+roleWord(x.role):x.label||x.name);
+ return {header,here,op:opView(c.op,c,held),chips:true,cups,devices,controllers};
+}
+// Operation card: the steps of the one switch running anywhere (this page, the desk, the couch, the phone…).
+function opView(o,c,held){
+ if(!o)return null;
+ const res=o.result,choosing=o.phase==='choose'&&!res,target=theRole(o.target,c.here);
+ const steps=(o.steps||[]).filter(x=>x.name!=='choose'),failed=res&&!res.ok?steps.find(x=>x.state==='failed'):null;
+ const timer=since=>({since,text:secs(Math.max(0,c.now-since))});
+ return {cls:'op '+(res?(res.ok?'ok':'failed'):choosing?'choosing':'run'),title:res?(res.ok?'Moved to '+target:'Didn’t move to '+target):'Moving to '+target,
+  time:res?(res.ok?null:{text:secs(res.seconds||0)}):o.started_at?timer(o.started_at):null,
+  src:o.source&&o.source!==c.source&&SOURCE_WORDS[o.source]?'Started on '+SOURCE_WORDS[o.source]:null,
+  steps:steps.map(x=>({state:x.state,label:x.label+(x.state==='active'?'…':''),why:x===failed&&res.text?res.text:null,aria:`${x.label}: ${x.state}${x.seconds!=null?', '+secs(x.seconds):''}`,
+   time:x.state==='done'||x.state==='failed'?(x.seconds!=null?{text:secs(x.seconds)}:null):x.state==='active'&&x.since?timer(x.since):null})),
+  choose:choosing?{target:o.target,choices:o.choices||[]}:null,
+  // the reason of a failed step is on that step
+  result:res?{ok:!!res.ok,target:o.target,text:res.ok?`${res.text||MSG.ok} · ${secs(res.seconds||0)}`:failed?(held.length?'Still on '+held.join(' and '):'Not connected anywhere'):(res.text||MSG.errors[res.error_key]||MSG.errors.unreachable)}:null};
+}
+// ---- machines:end ----
+const $=id=>document.getElementById(id);
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
 const darkScheme=matchMedia('(prefers-color-scheme: dark)');
 const popover=document.documentElement.classList.contains('popover'); // Mac menu-bar popover, set in index.html
@@ -193,173 +351,126 @@ function live(){return !!(state&&state.reachable&&!state.cached);}
 // A live check just ran and no controller could read the headset: the slots shown are only last known.
 function unreachable(){return !!(state&&state.cached&&state.checked);}
 function roles(){return (state&&state.roles)||{};}
-function roleWord(role){return role==='phone'?'phone':labels[role];}
-function roleOf(address){const r=roles();return roleIds.find(k=>r[k]===address);}
-function deviceIcon(d){const role=roleOf(d.address);if(role==='pc')return 'desktop';if(role==='phone')return 'phone';if(role==='mac')return 'laptop';const n=(d.name||'').toLowerCase();if(/\btv\b|television/.test(n))return 'tv';if(/phone|pixel|galaxy|iphone/.test(n))return 'phone';if(/mac|book|laptop/.test(n))return 'laptop';if(/\bpc\b|desktop/.test(n))return 'desktop';return 'device';}
 function deviceByAddress(a){return state?.devices?.find(d=>d.address===a);}
 function nameOf(a){return deviceByAddress(a)?.name||'device';}
-// Older than today: say the day too, so a days-old slot view never reads as current.
-function stamp(epoch){const d=new Date(epoch*1000);return d.toDateString()===new Date().toDateString()?clock(epoch):d.toLocaleDateString([],{weekday:'short',day:'numeric',month:'short'})+' '+clock(epoch);}
-function clock(epoch){return new Date(epoch*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});}
-function ago(){const t=state?.observed?state.observed*1000:receivedAt;const s=Math.max(0,(Date.now()-t)/1000);if(s<60)return 'just now';const m=Math.round(s/60);return m<60?`${m} min ago`:`at ${clock(t/1000)}`;}
 
-// ---- Slots: each connected device keeps the cup it occupied (slotOrder is settled when a state is adopted, never in render) ----
-function slotView(){return overlaySlots(slotOrder.map(a=>({address:a,st:a?'connected':'free'})),mut(),queued());}
-// Words for a slot drawn as an intended result: in flight (sent, waiting for the headset) or queued (not sent yet).
-function pendWords(s){
- if(s.pend==='queued')return s.st==='disconnecting'?'Disconnects next':s.here?'Moves here next':'Connects next';
- return s.st==='disconnecting'?'Disconnecting…':s.st==='releasing'?'Releasing…':s.here?'Moving here…':'Connecting…';
+// ---- Render: one renderer per region, drawing only the view model (viewFromOverview / viewFromSnapshot) ----
+// slotOrder is settled when a state is adopted, never in render: each connected device keeps the cup it occupied.
+function view(){
+ const ui={flight:mut(),queued:queued(),choosing:choosingAddr()};
+ return stateMode()?viewFromSnapshot(ST.snap,{...ui,here:ST.here,link:ST.link,running:opRunning(),op:shownOp(),source:switchSource(),now:serverNow(),elapsed:since()})
+  :viewFromOverview(state,{...ui,order:slotOrder,offer:offerSlots(),now:Date.now(),receivedAt});
 }
-// The pending part of a cup: a spinning pill while in flight, a dotted Cancel while queued (the same tap again cancels).
-function pendControl(cup,s,name){
- if(s.pend==='queued'){
-  cup.classList.add('queued');
-  const b=node('button','pill queued');b.type='button';b.append(node('span','ring'),node('span','','Queued · cancel'));
-  b.setAttribute('aria-label',`Cancel the queued ${s.st==='disconnecting'?'disconnect of':'connection of'} ${name}`);
-  b.onclick=cancelQueued;cup.append(b);return;
- }
- cup.classList.add('pending');if(s.st!=='connecting')cup.classList.add('leaving');
- cup.append(pendingPill(pendWords(s)));
-}
-
-// ---- Render ----
+function shown(){return stateMode()?!!ST.snap:!!state;}
 function render(){
- if(stateMode())return renderState();
- if(!state)return;
- const r=roles();const reachable=!!state.reachable;
- // header
- const dot=$('live-dot');
- dot.className=!state.cached&&reachable?'led':'led idle';
- const count=$('slot-count');const occupied=(state.devices||[]).filter(d=>d.connected).length;
- count.hidden=!(state.cached||reachable)||!(state.devices||[]).length||unreachable();
- headerStatus(`${occupied} of 2`);
- renderBattery(state.battery);
- renderHere();renderChoice();renderCups(reachable);renderDevices(reachable);renderControllers();renderNoise();syncControls();reportSize();
+ if(!shown())return;
+ const v=view();
+ drawHeader(v.header);renderBattery(state.battery);drawHere(v.here);if(v.choice!==undefined)drawChoice(v.choice);if(v.op!==undefined)drawOp(v.op);
+ drawCups(v);drawDevices(v.devices);drawControllers(v);renderNoise();syncControls();reportSize();
 }
+function renderHeader(){if(shown())drawHeader(view().header);}
 
 function renderBattery(battery){
  $('battery-wrap').hidden=battery==null;
  if(battery!=null){$('battery').textContent=battery+'%';$('battery-wrap').setAttribute('aria-label',`Battery ${battery} percent`);$('battery-fill').setAttribute('width',String(Math.max(1,Math.round(11*battery/100))));}
 }
-
 // One line under the title: drop words (never the time) until it fits.
-function headerStatus(slots){
+function drawHeader(h){
  const count=$('slot-count'),status=$('headset-status'),sub=count.parentElement;
- const known='last known '+(state.observed?stamp(state.observed):'earlier');
- const forms=unreachable()?[['','Not reachable · '+known],['',known]]:state.cached?[[slots,known]]
-  :state.reachable?[[slots+' connected','Live · '+ago()],[slots,'Live · '+ago()],[slots,'Live']]:[[slots,'Headset not reachable']];
+ $('live-dot').className=h.dot;if(h.countHidden!=null)count.hidden=h.countHidden;
  const line=parseFloat(getComputedStyle(sub).lineHeight)||18;
- for(const [c,t] of forms){count.textContent=c;status.textContent=t;if(sub.offsetHeight<line*1.5)break;}
-}
-
-function renderCups(reachable){
- const choosing=choosingAddr();
- const cups=$('cups');cups.replaceChildren();
- const slots=slotView();
- slots.forEach((s,i)=>{
-  const d=s.address?deviceByAddress(s.address):null;
-  const target=choosing&&s.st==='connected'&&!s.pend&&d;
-  const cup=node(target?'button':'div','cup');
-  const head=node('div','state');const led=node('span','led');const label=node('span');head.append(led,label,node('span','slot',`Slot ${i+1}`));cup.append(head);
-  if(!d){
-   const known=reachable&&!state.cached;const last=state.cached&&!unreachable();
-   cup.classList.add(known?'open':'unknown');led.className='led idle';label.textContent=known?'Open':last?'Last known':'Unknown';
-   const dev=node('div','dev');dev.append(icon('device'));cup.append(dev,node('div','name',known||last?'Open slot':'Not known'),node('div','tag',known?'Connect a saved device':last?'Refresh to check':'Headset not reachable'),node('div','spacer'));
-   cups.append(cup);return;
-  }
-  const dev=node('div','dev');dev.append(icon(deviceIcon(d)));cup.append(dev,node('div','name',d.name));
-  const role=roleOf(d.address);
-  if(s.replacing)cup.append(node('div','tag',`Replacing ${nameOf(s.replacing)}`));
-  else if(role&&role===state.here){const tag=node('div','tag here');tag.append(node('i'),document.createTextNode('This '+roleWord(role)));cup.append(tag);}
-  else cup.append(node('div','tag',role?labels[role]:''));
-  if(s.pend){
-   led.className=s.pend==='queued'?'led queued':'led pending';label.textContent=pendWords(s);
-   pendControl(cup,s,d.name);
-  }else if(target){
-   cup.classList.add('target');label.textContent=state.cached?'Last known':'Connected';
-   cup.setAttribute('aria-label',`Replace ${d.name}`);cup.type='button';cup.dataset.live='true';
-   cup.onclick=()=>perform({action:'connect',address:choosing,replace:d.address});
-   cup.append(node('span','pill','Replace'));
-  }else{
-   label.textContent=state.cached?'Last known':'Connected';if(state.cached)led.className='led idle';
-   const b=node('button','btn ghost','Disconnect');b.type='button';b.dataset.live='true';b.setAttribute('aria-label',`Disconnect ${d.name}`);
-   b.onclick=()=>perform({action:'disconnect',address:d.address});cup.append(b);
-  }
-  cups.append(cup);
- });
-}
-
-function pendingPill(text){const p=node('div','pill pending');p.append(node('span','spin'),node('span','',text));p.setAttribute('aria-busy','true');return p;}
-function renderChoice(){
- const choosing=choosingAddr(),busySlots=offerSlots();
- const target=choosing&&deviceByAddress(choosing),box=$('choose'),opts=$('choose-options');
- box.hidden=!target&&!busySlots;box.classList.toggle('slots',!!busySlots);opts.replaceChildren();
- if(busySlots){
-  $('choose-text').textContent=MSG.busy;
-  for(const s of busySlots){const b=node('button','btn connect',MSG.replace.replace('{label}',s.label));b.type='button';b.onclick=()=>useHere(s.address);opts.append(b);}
- }else if(target)$('choose-text').textContent=`Both slots are in use. Choose which connection ${target.name} replaces.`;
+ for(const [c,t] of h.forms){count.textContent=c;if(h.countHidden==null)count.hidden=!c;status.textContent=t;if(sub.offsetHeight<line*1.5)break;}
 }
 // The one-tap primary action. It works from cached state too: the controller reads the headset itself first.
-function renderHere(){
- const op=mut();
- const here=hereAddress(),b=$('use-here');$('here').hidden=!here;if(!here)return;
- const mine=!!op?.here,waiting=queued()?.action==='here';
- b.classList.toggle('pressed',mine);b.classList.toggle('queued',waiting&&!mine);b.setAttribute('aria-busy',String(mine));
- b.textContent=mine?(op.replace?MSG.replacing.replace('{label}',op.label):MSG.pending):waiting?QUEUED_HERE:'Use here';
- b.setAttribute('aria-label',mine?b.textContent:waiting?'Cancel the queued Use here':'Use here: move the headphones to this '+(roleWord(state.here)||'device'));
+function drawHere(h){
+ $('here').hidden=h.hidden;if(h.text==null)return;
+ const b=$('use-here');b.classList.toggle('pressed',h.pressed);b.classList.toggle('queued',h.queued);
+ if(h.busy==null)b.removeAttribute('aria-busy');else b.setAttribute('aria-busy',h.busy);b.textContent=h.text;b.setAttribute('aria-label',h.aria);
 }
-const QUEUED_HERE='Use here queued · tap to cancel';
-
-function renderDevices(reachable){
- const op=mut(),choosing=choosingAddr();
- const list=$('devices');list.replaceChildren();
- const devices=state.devices||[];
- if(!devices.length){const empty=node('div','empty');empty.append(node('strong','',reachable?'No saved devices found':'Headset unavailable'),node('span','',reachable?'Pair your devices in the headset’s Bluetooth settings.':'Turn on the headset and keep it near one of your controllers.'));list.append(empty);return;}
- // a device being connected already shows in its cup as pending, so it leaves the list until the change settles or reverts
- const inCup=new Set(slotView().filter(s=>s.pend&&s.st==='connecting').map(s=>s.address));
- const saved=devices.filter(d=>!d.connected&&!(op?.action==='connect'&&op.address===d.address)&&!inCup.has(d.address));
- if(!saved.length){const empty=node('div','empty');empty.append(node('strong','','Every saved device holds a slot'),node('span','','Disconnect one above to free a slot.'));list.append(empty);return;}
- for(const d of saved){
-  const row=node('div','device');row.dataset.address=d.address;row.append(icon(deviceIcon(d)));
-  const info=node('div','device-info');const role=roleOf(d.address);
-  const choosingHere=choosing===d.address;
-  const sub=node('div','s',choosingHere?'Choose a slot above to replace':`Saved · not connected${role?' · '+labels[role]:''}`);
-  if(choosingHere)sub.classList.add('pend');
-  info.append(node('div','n',d.name),sub);row.append(info);
-  const b=node('button','btn');b.type='button';
-  const waiting=queued()?.action==='connect'&&queued().address===d.address; // queued with no cup to draw it in: it asks on release
-  if(waiting){sub.textContent='Connects next · asks which slot to replace';sub.classList.add('pend');b.className='btn connect queued';b.replaceChildren(node('span','ring'),node('span','','Queued · cancel'));b.setAttribute('aria-label',`Cancel the queued connect of ${d.name}`);b.onclick=cancelQueued;}
-  else if(choosingHere){b.className='btn connect pressed';b.textContent='Connect';b.setAttribute('aria-pressed','true');b.setAttribute('aria-label',`Connect ${d.name}`);b.onclick=()=>cancelChoice(true);}
-  else{b.className='btn connect';b.textContent='Connect';b.dataset.live='true';b.setAttribute('aria-label',`Connect ${d.name}`);b.onclick=()=>connect(d.address);}
-  row.append(b);list.append(row);
+function drawChoice(ch){
+ const box=$('choose'),opts=$('choose-options');
+ box.hidden=!ch;box.classList.toggle('slots',!!ch?.slots);opts.replaceChildren();if(!ch)return;
+ $('choose-text').textContent=ch.text;
+ for(const s of ch.slots||[]){const b=node('button','btn connect',MSG.replace.replace('{label}',s.label));b.type='button';b.onclick=()=>useHere(s.address);opts.append(b);}
+}
+function pendingPill(text){const p=node('div','pill pending');p.append(node('span','spin'),node('span','',text));p.setAttribute('aria-busy','true');return p;}
+// A dated text the tick keeps current: data-age is the age it had when the snapshot came, data-prefix what goes before it.
+function aged(el,a,prefix){el.dataset.age=String(a);if(prefix!=null)el.dataset.prefix=prefix;return el;}
+function drawCups(v){
+ const cups=$('cups');cups.replaceChildren();if(v.chips)cups.classList.add('st');
+ for(const x of v.cups){
+  const cup=node(x.act==='target'?'button':'div','cup'),head=node('div','state'),h=x.head;
+  if(h.chip){const c=node('span',h.chip);c.append(node('span',h.led),node('span','',h.word));if(h.age)c.append(aged(node('span','age',' · '+h.age.text),h.age.raw));head.append(c);}
+  else head.append(node('span',h.led),node('span','',h.word));
+  head.append(node('span','slot',`Slot ${x.n}`));if(x.slotAge)head.append(aged(node('span','slot-age',x.slotAge.text),x.slotAge.raw,''));
+  cup.append(head);
+  const dev=node('div','dev');dev.append(icon(x.empty?'device':x.icon));cup.append(dev,node('div','name',x.name));
+  if(x.empty){cup.classList.add(x.cls);cup.append(node('div','tag',x.tag.text),node('div','spacer'));cups.append(cup);continue;}
+  if(x.tag.here){const tag=node('div','tag here');tag.append(node('i'),document.createTextNode(x.tag.text));cup.append(tag);}else cup.append(node('div','tag',x.tag.text));
+  if(x.act==='pend'){
+   // The pending part of a cup: a spinning pill while in flight, a dotted Cancel while queued (the same tap again cancels).
+   if(x.pend.queued){cup.classList.add('queued');const b=node('button','pill queued');b.type='button';b.append(node('span','ring'),node('span','','Queued · cancel'));b.setAttribute('aria-label',x.pend.aria);b.onclick=cancelQueued;cup.append(b);}
+   else{cup.classList.add('pending');if(x.pend.leaving)cup.classList.add('leaving');cup.append(pendingPill(x.pend.words));}
+  }else if(x.act==='target'){
+   cup.classList.add('target');cup.setAttribute('aria-label',`Replace ${x.name}`);cup.type='button';cup.dataset.live='true';
+   cup.onclick=()=>perform({action:'connect',address:x.for,replace:x.address});cup.append(node('span','pill','Replace'));
+  }else if(x.act==='disconnect'){
+   const b=node('button','btn ghost','Disconnect');b.type='button';b.dataset.live='true';b.setAttribute('aria-label',`Disconnect ${x.name}`);
+   b.onclick=()=>perform({action:'disconnect',address:x.address});cup.append(b);
+  }else{cup.classList.add('stale');cup.append(node('div','spacer'));}
+  cups.append(cup);
  }
 }
-
-function renderControllers(){
- const box=$('controllers');box.replaceChildren();const list=state.controllers||[];
- // The controller serving this page is here whenever it just read the headset live, whatever its own list says.
- const hereLive=!!(state.here&&state.reachable&&!state.cached);
- if(!list.length&&!hereLive)return;
- box.append(document.createTextNode('Controllers: '));
- roleIds.forEach((id,i)=>{
-  const s=list.find(c=>c.controller===id);
-  const word=id===state.here&&(hereLive||s?.reachable!==false)?'here':controllerWord(id,s);
-  if(i)box.append(document.createTextNode(' · '));box.append(node('b','',labels[id]),document.createTextNode(' '+word));
- });
+const ON={connect:a=>connect(a),cancel:()=>cancelQueued(),unchoose:()=>cancelChoice(true),switch:r=>startSwitch(r)};
+function drawDevices(d){
+ const list=$('devices');list.replaceChildren();
+ if(d.empty){const empty=node('div','empty');empty.append(node('strong','',d.empty.title),node('span','',d.empty.text));list.append(empty);return;}
+ for(const x of d.rows){
+  const row=node('div','device');row.dataset.address=x.address;row.append(icon(x.icon));
+  const info=node('div','device-info'),sub=node('div','s'),s=x.sub;
+  if(s.led)sub.append(node('span','led '+s.led),node('span','',s.text));else sub.textContent=s.text;
+  if(s.cls)sub.classList.add(...s.cls.split(' '));if(s.age!=null)aged(sub,s.age,s.prefix);
+  info.append(node('div','n',x.name),sub);row.append(info);
+  const o=x.btn,b=node('button',o.cls);b.type='button';
+  if(o.ring)b.append(node('span','ring'),node('span','','Queued · cancel'));else b.textContent=o.text;
+  if(o.live)b.dataset.live='true';if(o.sw)b.dataset.switch='true';if(o.pressed)b.setAttribute('aria-pressed','true');
+  b.setAttribute('aria-label',o.aria);b.onclick=()=>ON[o.on](o.arg);row.append(b);list.append(row);
+ }
 }
-
-// Why a controller cannot read the headset, in a word or two (not just "offline").
-function controllerWord(id,s){
- if(!s)return 'not set up';
- if(s.reachable)return 'available';
- // A controller whose own device holds a slot is plainly connected, not "checking".
- if(s.checking)return deviceByAddress(roles()[id])?.connected?'connected':'checking…';
- if(s.link===false)return 'not connected';
- const e=String(s.error||'');
- if(/Controller unavailable: ConnectionRefused/.test(e))return 'app not running';
- if(/Controller unavailable: .*Timeout/i.test(e))return 'no answer';
- if(!e||/Controller unavailable/.test(e))return 'offline';
- return 'can’t reach headset';
+function drawControllers(v){
+ const box=$('controllers'),c=v.controllers;box.replaceChildren();if(v.chips)box.classList.toggle('list',!!c?.list);if(!c)return;
+ if(c.list){box.append(node('div','ctl-h',c.title));const ul=node('ul');for(const [b,w] of c.items){const li=node('li');li.append(node('b','',b),node('span','',w));ul.append(li);}box.append(ul);return;}
+ box.append(document.createTextNode('Controllers: '));
+ c.items.forEach(([b,w],i)=>{if(i)box.append(document.createTextNode(' · '));box.append(node('b','',b),document.createTextNode(' '+w));});
+}
+function drawOp(o){
+ const box=$('op');box.replaceChildren();box.hidden=!o;if(!o)return;
+ box.className=o.cls;
+ const head=node('div','op-h');head.append(node('span','op-t',o.title));
+ const timed=(el,t)=>{if(t){if(t.since!=null)el.dataset.since=String(t.since);el.textContent=t.text;}return el;};
+ head.append(timed(node('span','op-time num'),o.time));box.append(head);
+ if(o.src)box.append(node('div','op-src',o.src));
+ if(o.steps.length){
+  const ol=node('ol','steps');
+  for(const x of o.steps){
+   const li=node('li','step '+x.state),mk=node('span','mk');
+   if(x.state==='done')mk.append(icon('check'));else if(x.state==='failed')mk.append(icon('alert'));else mk.append(node('i',x.state==='active'?'led pending':''));
+   li.append(mk,node('span','sl',x.label),timed(node('span','ss num'),x.time));
+   if(x.why)li.append(node('span','why',x.why));
+   li.setAttribute('aria-label',x.aria);ol.append(li);
+  }
+  box.append(ol);
+ }
+ if(o.choose){
+  const c=node('div','op-choose');c.append(node('p','',MSG.busy));const opts=node('div','opts');
+  for(const ch of o.choose.choices){const btn=node('button','btn connect',MSG.replace.replace('{label}',ch.label));btn.type='button';btn.onclick=()=>startSwitch(o.choose.target,ch.address);opts.append(btn);}
+  const cancel=node('button','btn ghost','Cancel');cancel.type='button';cancel.onclick=cancelSwitch;opts.append(cancel);
+  c.append(opts);box.append(c);
+ }else if(o.result){
+  const res=o.result,r=node('div','op-r '+(res.ok?'good':'error'));r.append(icon(res.ok?'check':'alert'),node('span','',res.text));
+  if(!res.ok){const again=node('button','btn connect','Try again');again.type='button';again.onclick=()=>startSwitch(res.target);r.append(again);}
+  box.append(r);
+ }
 }
 
 // ---- Noise cancellation ----
@@ -482,8 +593,6 @@ $('cancel-replace').onclick=()=>cancelChoice(true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&(ui.kind==='choosing'||ui.kind==='offer')&&!document.querySelector('dialog[open]'))cancelChoice(true);});
 
 // ---- Use here: one tap moves the headset to this device (texts and flow: tests/switch-contract.json) ----
-const MSG={pending:'Connecting…',replacing:'Replacing {label}…',ok:'Playing on Bose 700',busy:'Both slots busy · choose one to replace',replace:'Replace {label}',retry_hint:' · tap to retry',
- errors:{unreachable:'Couldn’t reach the headphones',timeout:'Took too long to switch',unverified:'The headphones didn’t confirm the switch',keep_one:'Can’t replace that one: keep a phone, PC or Mac connected',no_audio:'Connected, but no sound from the headphones',audio_not_moved:'Headphones connected, but PC audio didn’t switch',forgotten:'The headphones forgot this PC · hold their Bluetooth button until “Ready to connect”'}};
 function hereAddress(){return state?roles()[state.here]:null;}
 function switchSource(){return window.Android?'android-app':state?.here==='mac'?'mac-popover':'web';}
 // Resolves with the controller's reply whatever its outcome; busy and error replies are answers, not exceptions.
@@ -570,24 +679,16 @@ async function follow(){
    const s=await fetchState(ST.seq,25,ST.boot);
    if(s===null){linkSend('gone');refresh();return;} // the controller was replaced by an older one
    linkSend('snapshot');backoff=1000;applySnap(s);
-  }catch(e){linkSend('error');stateHeader();await sleepMs(backoff);backoff=Math.min(backoff*2,8000);}
+  }catch(e){linkSend('error');renderHeader();await sleepMs(backoff);backoff=Math.min(backoff*2,8000);}
  }
 }
 function applySnap(s){
  ST.snap=s;ST.seq=s.seq;ST.boot=s.boot||null;ST.at=Date.now()/1000;ST.offset=(s.now||ST.at)-ST.at;
  setHere(s.here,3);setHere(s.headset?.controllers?.[0]?.id||'pc',1);
  if(s.operation)tapSend({type:'operation'});
- const prev=state;state=overviewFrom(s);
+ const prev=state;state=overviewFrom(s,ST.here);
  if(prev&&noiseShown(anc.m))state.noise=prev.noise; // an ANC write in flight keeps its own pending value
  render();pump(); // an operation that just ended releases the queued intent or held noise value
-}
-// The legacy overview shape, so ANC, settings and per-row Connect keep their existing code.
-function overviewFrom(s){
- const h=s.headset||{},slots=(s.slots||[]).filter(x=>x.address),seen=new Set(slots.map(x=>x.address));
- const all=[...slots,...(s.devices||[]).filter(d=>d.address&&!seen.has(d.address))];
- const roles={};for(const d of all)if(roleIds.includes(d.role))roles[d.role]=d.address;
- return {here:ST.here,reachable:!!h.reachable,cached:!h.reachable,battery:h.battery??null,noise:h.noise||null,roles,observed:null,
-  devices:all.map(d=>({address:d.address,name:d.name||d.label||'Device',connected:d.state==='connected'||d.state==='releasing'})),controllers:[]};
 }
 function serverOp(){
  const o=ST.snap?.operation;if(!o)return null;
@@ -598,184 +699,6 @@ function serverOp(){
 function tapOp(){return ST.taps.kind==='posting'?ST.taps.tap:null;}
 function shownOp(){const f=ST.taps.kind==='refused'?ST.taps.fail:null;return tapOp()||serverOp()||(f&&serverNow()-f.at<DONE_LINGER?f:null);}
 function opRunning(){const o=tapOp()||serverOp();return !!o&&!o.result;}
-function agoText(sec){if(sec==null)return '';if(sec<3)return 'just now';if(sec<60)return `${Math.round(sec)} s ago`;if(sec<3600)return `${Math.round(sec/60)} min ago`;return 'at '+clock(Date.now()/1000-sec);}
-function secs(v){return (Math.round(v*10)/10).toFixed(1)+' s';}
-function the(role){return role===ST.here?'this '+roleWord(role):'the '+(roleWord(role)||'device');}
-const SOURCE_WORDS={desk:'the desk bar',couch:'the couch',web:'the dashboard','mac-popover':'the Mac','mac-menu':'the Mac','android-app':'the phone','android-tile':'the phone',omarchy:'the PC popup',repair:'a re-pair'};
-
-function renderState(){
- stateHeader();renderBattery(state.battery);renderOp();renderStateCups();renderStateDevices();renderStateControllers();renderNoise();syncControls();reportSize();
-}
-function stateHeader(){
- if(!ST.snap)return;
- const s=ST.snap,h=s.headset||{},count=$('slot-count'),status=$('headset-status'),sub=count.parentElement;
- const n=(s.slots||[]).filter(x=>x.state==='connected').length,age=h.read_age==null?null:h.read_age+since();
- const via=h.via?(h.via===ST.here?'this '+roleWord(h.via):labels[h.via]||h.via):'a controller';
- $('live-dot').className=ST.link==='lost'?'led checking':opRunning()?'led pending':h.reachable?'led':'led idle';
- const forms=ST.link==='lost'?[['','Reconnecting to the controller…']]
-  :!h.reachable?[['','Not reachable'+(age!=null?' · last read '+agoText(age):'')],['','Not reachable']]
-  :[[`${n} of 2 connected`,`Live via ${via} · read ${agoText(age)}`],[`${n} of 2`,`Live via ${via} · read ${agoText(age)}`],[`${n} of 2`,`via ${via} · read ${agoText(age)}`],[`${n} of 2`,`via ${via}`],[`${n} of 2`,'Live']];
- const line=parseFloat(getComputedStyle(sub).lineHeight)||18;
- for(const [c,t] of forms){count.textContent=c;count.hidden=!c;status.textContent=t;if(sub.offsetHeight<line*1.5)break;}
-}
-
-// Operation card: the steps of the one switch running anywhere (this page, the desk, the couch, the phone…).
-function renderOp(){
- const box=$('op'),o=shownOp(),here=hereAddress();
- $('here').hidden=!here||!!o;
- const b=$('use-here'),q=queued(),waiting=q?.action==='switch'&&q.target===ST.here;
- b.classList.remove('pressed');b.classList.toggle('queued',waiting);b.removeAttribute('aria-busy');b.textContent=waiting?QUEUED_HERE:'Use here';
- b.setAttribute('aria-label',waiting?'Cancel the queued Use here':'Use here: move the headphones to '+the(ST.here));
- box.replaceChildren();box.hidden=!o;if(!o)return;
- const res=o.result,choosing=o.phase==='choose'&&!res;
- box.className='op '+(res?(res.ok?'ok':'failed'):choosing?'choosing':'run');
- const target=the(o.target);
- const title=res?(res.ok?'Moved to '+target:'Didn’t move to '+target):'Moving to '+target;
- const head=node('div','op-h');head.append(node('span','op-t',title));
- const time=node('span','op-time num');
- if(res){if(!res.ok)time.textContent=secs(res.seconds||0);}else if(o.started_at){time.dataset.since=String(o.started_at);time.textContent=secs(Math.max(0,serverNow()-o.started_at));}
- head.append(time);box.append(head);
- if(o.source&&o.source!==switchSource()&&SOURCE_WORDS[o.source])box.append(node('div','op-src','Started on '+SOURCE_WORDS[o.source]));
- const steps=(o.steps||[]).filter(x=>x.name!=='choose');
- const failedStep=res&&!res.ok?steps.find(x=>x.state==='failed'):null;
- if(steps.length){
-  const ol=node('ol','steps');
-  for(const x of steps){
-   const li=node('li','step '+x.state);const mk=node('span','mk');
-   if(x.state==='done')mk.append(icon('check'));else if(x.state==='failed')mk.append(icon('alert'));else mk.append(node('i',x.state==='active'?'led pending':''));
-   const t=node('span','ss num');
-   if(x.state==='done'||x.state==='failed'){if(x.seconds!=null)t.textContent=secs(x.seconds);}
-   else if(x.state==='active'&&x.since){t.dataset.since=String(x.since);t.textContent=secs(Math.max(0,serverNow()-x.since));}
-   li.append(mk,node('span','sl',x.label+(x.state==='active'?'…':'')),t);
-   if(x===failedStep&&res.text)li.append(node('span','why',res.text));
-   li.setAttribute('aria-label',`${x.label}: ${x.state}${x.seconds!=null?', '+secs(x.seconds):''}`);
-   ol.append(li);
-  }
-  box.append(ol);
- }
- if(choosing){
-  const c=node('div','op-choose');c.append(node('p','',MSG.busy));const opts=node('div','opts');
-  for(const ch of o.choices||[]){const btn=node('button','btn connect',MSG.replace.replace('{label}',ch.label));btn.type='button';btn.onclick=()=>startSwitch(o.target,ch.address);opts.append(btn);}
-  const cancel=node('button','btn ghost','Cancel');cancel.type='button';cancel.onclick=cancelSwitch;opts.append(cancel);
-  c.append(opts);box.append(c);
- }else if(res){
-  const r=node('div','op-r '+(res.ok?'good':'error'));r.append(icon(res.ok?'check':'alert'));
-  if(res.ok)r.append(node('span','',`${res.text||MSG.ok} · ${secs(res.seconds||0)}`));
-  else{
-   // What the controller's state shows now, so the next move is obvious (the reason is on the failed step).
-   const held=(ST.snap?.slots||[]).filter(x=>x.state==='connected').map(x=>x.role===ST.here?'this '+roleWord(x.role):x.label||x.name);
-   r.append(node('span','',failedStep?(held.length?'Still on '+held.join(' and '):'Not connected anywhere'):(res.text||MSG.errors[res.error_key]||MSG.errors.unreachable)));
-   const again=node('button','btn connect','Try again');again.type='button';again.onclick=()=>startSwitch(o.target);r.append(again);
-  }
-  box.append(r);
- }
-}
-const CHIP={connected:['Connected','ok'],connecting:['Connecting…','pending'],releasing:['Releasing…','pending'],disconnecting:['Disconnecting…','pending'],free:['Free','idle'],unknown:['Unknown','idle'],disconnected:['Not connected','idle']};
-function chip(stateName,age){
- const [word,tone]=CHIP[stateName]||CHIP.unknown;const c=node('span','chip '+tone);
- c.append(node('span','led'+(tone==='ok'?'':tone==='pending'?' pending':' idle')));
- const t=node('span','',word);c.append(t);
- if(stateName==='unknown'&&age!=null){const a=node('span','age',' · '+agoText(age+since()));a.dataset.age=String(age);c.append(a);}
- return c;
-}
-function renderStateCups(){
- const choosing=choosingAddr();
- const cups=$('cups');cups.replaceChildren();cups.classList.add('st');
- const raw=(ST.snap.slots||[]).slice(0,2);while(raw.length<2)raw.push({state:'free'});
- // This page's Connect / Disconnect in flight (POST /api/override) and its queued intent, drawn over the controller's slots.
- const slots=overlaySlots(raw.map(x=>({...x,st:x.state})),mut(),queued());
- slots.forEach((x,i)=>{
-  const st=x.st,addr=x.address;
-  // the controller's own connecting / releasing marks are in flight too
-  const pend=x.pend||(st==='connecting'||st==='releasing'?'flight':null);
-  const d=addr?{address:addr,name:addr===x.was?(x.name||x.label):nameOf(addr),role:addr===x.was?x.role:roleOf(addr)}:null;
-  const target=choosing&&st==='connected'&&!pend&&d;
-  const cup=node(target?'button':'div','cup');
-  const head=node('div','state');head.append(pend?pendChip({...x,pend}):chip(st,x.age),node('span','slot',`Slot ${i+1}`));
-  if(st==='unknown'&&x.age!=null){const a=node('span','slot-age',agoText(x.age+since()));a.dataset.age=String(x.age);a.dataset.prefix='';head.append(a);}
-  cup.append(head);
-  if(!d){
-   const unk=st==='unknown';cup.classList.add(unk?'unknown':'open');
-   const dev=node('div','dev');dev.append(icon('device'));
-   cup.append(dev,node('div','name',unk?'Not known':'Open slot'),node('div','tag',unk?'Headset not reachable':'Connect a saved device'),node('div','spacer'));
-   cups.append(cup);return;
-  }
-  const dev=node('div','dev');dev.append(icon(deviceIcon(d)));cup.append(dev,node('div','name',d.name||'Device'));
-  if(x.replacing)cup.append(node('div','tag',`Replacing ${nameOf(x.replacing)}`));
-  else if(d.role&&d.role===ST.here){const tag=node('div','tag here');tag.append(node('i'),document.createTextNode('This '+roleWord(d.role)));cup.append(tag);}
-  else cup.append(node('div','tag',d.role?labels[d.role]||'':''));
-  if(pend)pendControl(cup,{...x,pend},d.name);
-  else if(target){
-   cup.classList.add('target');cup.setAttribute('aria-label',`Replace ${d.name}`);cup.type='button';cup.dataset.live='true';
-   cup.onclick=()=>perform({action:'connect',address:choosing,replace:d.address});cup.append(node('span','pill','Replace'));
-  }else if(st==='connected'){
-   const b=node('button','btn ghost','Disconnect');b.type='button';b.dataset.live='true';b.setAttribute('aria-label',`Disconnect ${d.name}`);
-   b.onclick=()=>perform({action:'disconnect',address:d.address});cup.append(b);
-  }else{cup.classList.add('stale');cup.append(node('div','spacer'));}
-  cups.append(cup);
- });
-}
-// The chip of a slot drawn as an intended result: a pulsing light in flight, a hollow ring while queued.
-function pendChip(x){
- const c=node('span','chip '+(x.pend==='queued'?'queued':'pending'));
- c.append(node('span','led '+(x.pend==='queued'?'queued':'pending')),node('span','',pendWords(x)));return c;
-}
-function renderStateDevices(){
- const op=mut(),choosing=choosingAddr();
- const list=$('devices');list.replaceChildren();
- const slots=ST.snap.slots||[],inSlot=new Set(slots.filter(x=>x.address).map(x=>x.address));
- const raw=slots.slice(0,2).map(x=>({...x,st:x.state})),inCup=new Set(overlaySlots(raw,op,queued()).filter(x=>x.pend&&x.st==='connecting').map(x=>x.address));
- const rows=(ST.snap.devices||[]).filter(d=>d.address&&!inSlot.has(d.address)&&!(op?.action==='connect'&&op.address===d.address)&&!inCup.has(d.address));
- const q=queued();
- if(!rows.length){
-  const empty=node('div','empty');
-  if(!inSlot.size)empty.append(node('strong','',ST.snap.headset?.reachable?'No saved devices found':'Headset unavailable'),node('span','',ST.snap.headset?.reachable?'Pair your devices in the headset’s Bluetooth settings.':'Turn on the headset and keep it near one of your controllers.'));
-  else empty.append(node('strong','','Every saved device holds a slot'),node('span','','Disconnect one to free a slot.'));
-  list.append(empty);return;
- }
- for(const d of rows){
-  const row=node('div','device');row.dataset.address=d.address;row.append(icon(deviceIcon(d)));
-  const info=node('div','device-info'),role=roleIds.includes(d.role)?d.role:null,choosingHere=choosing===d.address;
-  const sub=node('div','s');
-  const waiting=!!role&&(q?.action==='switch'&&q.target===role||q?.action==='here'&&role===ST.here);
-  if(choosingHere){sub.textContent='Choose a slot above to replace';sub.classList.add('pend');}
-  else if(waiting){sub.append(node('span','led queued'),node('span','','Queued · goes next'));sub.classList.add('pend','queued');}
-  else if(d.state==='connecting'){sub.textContent='Connecting…';sub.classList.add('pend');}
-  else if(d.state==='unknown'){sub.textContent='Unknown · '+agoText((d.age??0)+since());if(d.age!=null){sub.dataset.age=String(d.age);sub.dataset.prefix='Unknown · ';}}
-  else sub.textContent=`Saved · not connected${role?' · '+labels[role]:''}`;
-  info.append(node('div','n',d.name||d.label||'Device'),sub);row.append(info);
-  const b=node('button','btn connect');b.type='button';
-  if(role){
-   // A role device is a switch target: the controller releases a slot if needed (keeping the phone) and connects it.
-   b.textContent=role===ST.here?'Use here':'Move to '+roleWord(role);b.dataset.switch='true';
-   b.setAttribute('aria-label',`Move the headphones to ${the(role)}`);b.onclick=()=>startSwitch(role);
-   if(waiting){b.className='btn connect queued';b.replaceChildren(node('span','ring'),node('span','','Queued · cancel'));b.setAttribute('aria-label',`Cancel the queued move to ${the(role)}`);}
-  }else if(choosingHere){b.className='btn connect pressed';b.textContent='Connect';b.setAttribute('aria-pressed','true');b.setAttribute('aria-label',`Connect ${d.name}`);b.onclick=()=>cancelChoice(true);}
-  else{b.textContent='Connect';b.dataset.live='true';b.setAttribute('aria-label',`Connect ${d.name}`);b.onclick=()=>connect(d.address);}
-  row.append(b);list.append(row);
- }
-}
-// Per controller: whether it reads the headset now, or why not (state-machine.md §1 "unreachable": each controller's reason).
-function reasonWord(reason){
- const e=String(reason||'');
- if(/ConnectionRefused/.test(e))return 'app not running';
- if(/Timeout|timed out/i.test(e))return 'no answer';
- if(!e||/^Controller unavailable/.test(e))return 'offline';
- return e;
-}
-function renderStateControllers(){
- const box=$('controllers');box.replaceChildren();box.classList.remove('list');
- const h=ST.snap.headset||{},list=(h.controllers||[]).filter(c=>roleIds.includes(c.id));if(!list.length)return;
- const word=c=>c.state==='here'?'reads the headset':c.state==='available'?'available':reasonWord(c.reason);
- if(h.reachable&&!list.some(c=>c.state==='offline'&&c.reason&&reasonWord(c.reason).length>16)){
-  box.append(document.createTextNode('Controllers: '));
-  list.forEach((c,i)=>{if(i)box.append(document.createTextNode(' · '));box.append(node('b','',labels[c.id]),document.createTextNode(' '+word(c)));});
- }else{
-  box.classList.add('list');box.append(node('div','ctl-h',h.reachable?'Controllers':'No controller reaches the headset'));
-  const ul=node('ul');for(const c of list){const li=node('li');li.append(node('b','',labels[c.id]),node('span','',word(c)));ul.append(li);}
-  box.append(ul);
- }
-}
 // A tap on a switch target. A choice inside a running choose phase answers that phase; anything else is an intent.
 function startSwitch(target,replace){
  if(!target)return;
@@ -810,7 +733,7 @@ async function refreshState(){
 }
 function tick(){
  if(!stateMode()||!ST.snap)return;
- stateHeader();
+ renderHeader();
  document.querySelectorAll('[data-since]').forEach(el=>{el.textContent=secs(Math.max(0,serverNow()-Number(el.dataset.since)));});
  document.querySelectorAll('[data-age]').forEach(el=>{const t=agoText(Number(el.dataset.age)+since());el.textContent=el.dataset.prefix!=null?el.dataset.prefix+t:' · '+t;});
  const shown=!$('op').hidden,want=!!shownOp();if(shown!==want)render();
@@ -888,8 +811,8 @@ for(const t of ['pointerup','lostpointercapture'])level.addEventListener(t,()=>{
 for(const t of ['pointercancel','blur'])level.addEventListener(t,()=>{if(anc.dragging){anc.dragging=false;renderNoise();}});
 $('noise-enabled').addEventListener('change',e=>{const cur=shownNoise();const lvl=cur?Number(cur.level):Number(level.value);requestNoise(lvl,e.target.checked);});
 $('refresh').onclick=refresh;
-setInterval(()=>{if(!stateMode()&&state&&live()&&!mut())headerStatus($('slot-count').textContent.split(' connected')[0]);},30000);
-new ResizeObserver(()=>{if(stateMode())stateHeader();else if(state)headerStatus($('slot-count').textContent.split(' connected')[0]);}).observe(document.querySelector('.top'));
+setInterval(()=>{if(!stateMode()&&state&&live()&&!mut())renderHeader();},30000);
+new ResizeObserver(renderHeader).observe(document.querySelector('.top'));
 
 $('settings').onclick=()=>{
  if(!state&&window.Android){Android.settings();return;}if(!state)return;
