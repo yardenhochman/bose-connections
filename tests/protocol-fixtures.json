@@ -1,0 +1,82 @@
+{
+ "_doc": "Byte-level NC700 cases both implementations must agree on: protocol.py (tests/test_protocol.py) and android/Core.java (tests/android/ProtocolTest.java). Python is the reference. All bytes are hex. Refusals are \"refuse\"; a rejected reply (op kind 15) is \"error\".",
+ "device_list": [
+  {"name": "empty list: no count byte", "payload": "", "expect": "refuse"},
+  {"name": "count byte only: no devices", "payload": "00", "expect": []},
+  {"name": "one device", "payload": "01aabbccddee01", "expect": ["AA:BB:CC:DD:EE:01"]},
+  {"name": "two devices", "payload": "02aabbccddee01aabbccddee02", "expect": ["AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:02"]},
+  {"name": "eight devices: 49 bytes is the longest accepted", "payload": "08aabbccddee01aabbccddee02aabbccddee03aabbccddee04aabbccddee05aabbccddee06aabbccddee07aabbccddee08", "expect": ["AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:02", "AA:BB:CC:DD:EE:03", "AA:BB:CC:DD:EE:04", "AA:BB:CC:DD:EE:05", "AA:BB:CC:DD:EE:06", "AA:BB:CC:DD:EE:07", "AA:BB:CC:DD:EE:08"]},
+  {"name": "nine devices: 55 bytes is too long", "payload": "09aabbccddee01aabbccddee02aabbccddee03aabbccddee04aabbccddee05aabbccddee06aabbccddee07aabbccddee08aabbccddee09", "expect": "refuse"},
+  {"name": "five bytes after the count: not a multiple of six", "payload": "01aabbccddee", "expect": "refuse"},
+  {"name": "seven bytes after the count", "payload": "01aabbccddee0100", "expect": "refuse"},
+  {"name": "count byte is not checked against the length", "payload": "05aabbccddee01", "expect": ["AA:BB:CC:DD:EE:01"]}
+ ],
+ "device_info": [
+  {"name": "not connected", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee0100000050686f6e65", "expect": {"address": "AA:BB:CC:DD:EE:01", "name": "Phone", "connected": false, "current": false}},
+  {"name": "connected", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee0101000050686f6e65", "expect": {"address": "AA:BB:CC:DD:EE:01", "name": "Phone", "connected": true, "current": false}},
+  {"name": "current (status 3)", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee0103000050686f6e65", "expect": {"address": "AA:BB:CC:DD:EE:01", "name": "Phone", "connected": true, "current": true}},
+  {"name": "unknown status byte 2", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee0102000050686f6e65", "expect": "refuse"},
+  {"name": "unknown status byte 4", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee0104000050686f6e65", "expect": "refuse"},
+  {"name": "another device address", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee0201000050686f6e65", "expect": "refuse"},
+  {"name": "empty payload", "address": "AA:BB:CC:DD:EE:01", "payload": "", "expect": "refuse"},
+  {"name": "eight bytes: short", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee010100", "expect": "refuse"},
+  {"name": "nine bytes: empty name falls back to the address", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee01010000", "expect": {"address": "AA:BB:CC:DD:EE:01", "name": "AA:BB:CC:DD:EE:01", "connected": true, "current": false}},
+  {"name": "NUL first: empty name falls back to the address", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee01010000006a756e6b", "expect": {"address": "AA:BB:CC:DD:EE:01", "name": "AA:BB:CC:DD:EE:01", "connected": true, "current": false}},
+  {"name": "name ends at the first NUL", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee01010000506978656c00747261696c696e67", "expect": {"address": "AA:BB:CC:DD:EE:01", "name": "Pixel", "connected": true, "current": false}},
+  {"name": "UTF-8 name", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee0100000059617264656ee280997320e2808fd798d79cd7a4d795d79f", "expect": {"address": "AA:BB:CC:DD:EE:01", "name": "Yarden’s ‏טלפון", "connected": false, "current": false}},
+  {"name": "bytes 7 and 8 are ignored", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee0101ffff58", "expect": {"address": "AA:BB:CC:DD:EE:01", "name": "X", "connected": true, "current": false}}
+ ],
+ "noise_payload": [
+  {"name": "level byte 10 is level 0, enabled", "payload": "0b0a01", "expect": {"level": 0, "enabled": true}},
+  {"name": "level byte 0 is level 10, enabled", "payload": "0b0001", "expect": {"level": 10, "enabled": true}},
+  {"name": "level byte 7 is level 3, disabled", "payload": "0b0700", "expect": {"level": 3, "enabled": false}},
+  {"name": "level byte 5, enabled", "payload": "0b0501", "expect": {"level": 5, "enabled": true}},
+  {"name": "level byte 11 is refused", "payload": "0b0b01", "expect": "refuse"},
+  {"name": "level byte 255 is refused", "payload": "0bff00", "expect": "refuse"},
+  {"name": "first byte 10 is refused", "payload": "0a0501", "expect": "refuse"},
+  {"name": "first byte 12 is refused", "payload": "0c0501", "expect": "refuse"},
+  {"name": "enabled byte 2 is refused", "payload": "0b0502", "expect": "refuse"},
+  {"name": "enabled byte 255 is refused", "payload": "0b05ff", "expect": "refuse"},
+  {"name": "two bytes: short", "payload": "0b05", "expect": "refuse"},
+  {"name": "four bytes: long", "payload": "0b050100", "expect": "refuse"},
+  {"name": "empty", "payload": "", "expect": "refuse"}
+ ],
+ "packets": [
+  {"name": "connect", "call": "connect", "address": "AA:BB:CC:DD:EE:01", "sent": "0401050700aabbccddee01", "reply": "04010700"},
+  {"name": "connect to the other device", "call": "connect", "address": "AA:BB:CC:DD:EE:02", "sent": "0401050700aabbccddee02", "reply": "04010700"},
+  {"name": "disconnect", "call": "disconnect", "address": "AA:BB:CC:DD:EE:01", "sent": "04020506aabbccddee01", "reply": "04020700"},
+  {"name": "noise write level 0 on", "call": "write_noise", "level": 0, "enabled": true, "sent": "010502020a01", "reply": "01050300"},
+  {"name": "noise write level 3 on", "call": "write_noise", "level": 3, "enabled": true, "sent": "010502020701", "reply": "01050300"},
+  {"name": "noise write level 10 on", "call": "write_noise", "level": 10, "enabled": true, "sent": "010502020001", "reply": "01050300"},
+  {"name": "noise write level 5 off", "call": "write_noise", "level": 5, "enabled": false, "sent": "010502020500", "reply": "01050300"},
+  {"name": "noise read", "call": "noise", "sent": "01050100", "reply": "010503030b0501"},
+  {"name": "product id read", "call": "identify", "sent": "00030100", "reply": "00030303402400"},
+  {"name": "pairing mode", "call": "pairing_mode", "sent": "0408050101", "reply": "04080700"},
+  {"name": "pairing mode acknowledged with kind 3", "call": "pairing_mode", "sent": "0408050101", "reply": "04080300"},
+  {"name": "pairing mode acknowledged with kind 6", "call": "pairing_mode", "sent": "0408050101", "reply": "04080600"}
+ ],
+ "product_id": [
+  {"name": "NC700 40 24 00", "payload": "402400", "expect": "ok"},
+  {"name": "NC700 40 24 ff", "payload": "4024ff", "expect": "ok"},
+  {"name": "other family 40 25", "payload": "402500", "expect": "refuse"},
+  {"name": "other vendor byte 41 24", "payload": "412400", "expect": "refuse"},
+  {"name": "swapped 24 40", "payload": "244000", "expect": "refuse"},
+  {"name": "two bytes: short", "payload": "4024", "expect": "refuse"},
+  {"name": "four bytes: long", "payload": "40240000", "expect": "refuse"},
+  {"name": "empty", "payload": "", "expect": "refuse"}
+ ],
+ "rejected": [
+  {"name": "noise read rejected (op 0x0f)", "call": "noise", "reply": "01050f00"},
+  {"name": "noise read rejected, reason byte in the payload", "call": "noise", "reply": "01050f0105"},
+  {"name": "rejection is read from the low nibble of op", "call": "noise", "reply": "01051f00"},
+  {"name": "connect rejected", "call": "connect", "address": "AA:BB:CC:DD:EE:01", "reply": "04010f0103"},
+  {"name": "disconnect rejected", "call": "disconnect", "address": "AA:BB:CC:DD:EE:01", "reply": "04020f0103"},
+  {"name": "product id rejected", "call": "identify", "reply": "00030f00"},
+  {"name": "noise write rejected", "call": "write_noise", "level": 5, "enabled": true, "reply": "01050f00"},
+  {"name": "pairing mode rejected", "call": "pairing_mode", "reply": "04080f00"}
+ ],
+ "noise_write_refused": [
+  {"name": "level 11 is refused before any packet", "level": 11, "enabled": true},
+  {"name": "level -1 is refused before any packet", "level": -1, "enabled": true}
+ ]
+}

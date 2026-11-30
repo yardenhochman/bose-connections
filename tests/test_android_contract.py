@@ -76,7 +76,7 @@ class AndroidTileMachines(unittest.TestCase):
  def setUpClass(cls):
   cls.tmp=tempfile.TemporaryDirectory(prefix='bose-android-tile-');out=Path(cls.tmp.name)
   sources=[*sorted((ROOT/'tests/android/shim').rglob('*.java')),*(ROOT/'android'/n for n in ('Machines.java','TileModel.java','Switcher.java','Core.java','Tailnet.java')),
-           *(ROOT/'tests/android'/n for n in ('MachinesTest.java','TileModelTest.java','CoreTest.java'))]
+           *(ROOT/'tests/android'/n for n in ('MachinesTest.java','TileModelTest.java','CoreTest.java','ProtocolTest.java'))]
   build=subprocess.run([JAVAC,'-encoding','UTF-8','-d',str(out),*map(str,sources)],capture_output=True,text=True)
   if build.returncode:raise AssertionError('javac failed:\n'+build.stderr)
   cls.out=out
@@ -92,6 +92,8 @@ class AndroidTileMachines(unittest.TestCase):
   self.assertIn('PASS android tile model',self.run_java('TileModelTest'))
  def test_core_clears_local_ok_when_the_headset_cannot_be_opened(self):
   self.assertIn('PASS android core',self.run_java('CoreTest'))
+ def test_shared_protocol_fixtures_run_against_core_client(self):
+  self.assertIn('PASS android protocol',self.run_java('ProtocolTest',str(ROOT/'tests/protocol-fixtures.json')))
 
 class AndroidSource(unittest.TestCase):
  core=(ROOT/'android/Core.java').read_text()
