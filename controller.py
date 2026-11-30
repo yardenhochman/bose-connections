@@ -463,7 +463,8 @@ class Controller:
             known=self.cache if self.cache.get('devices') else (last[1] if last else self.cached_overview())
             if self.cache:self.cache['noise']=result
             if fresh is None:
-                # No fresh device list: report only the noise change; clients re-read the overview.
+                # No fresh device list: report only the noise change; clients re-read the overview. /api/state shows it now.
+                self.hub.set_noise(result)
                 return dict(ok=True,verified=True,noise=result,message='Noise cancellation updated')
             battery=known.get('battery');observed=time.time()
             self.cache=dict(devices=fresh['devices'],battery=battery,noise=result,observed=observed)

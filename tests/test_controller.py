@@ -290,6 +290,15 @@ class SpeedTests(unittest.TestCase):
    r=self.act(c,n,dict(action='noise',level=4,enabled=True))
    self.assertNotIn('state',r);self.assertEqual(r['noise'],dict(level=4,enabled=True))
    self.assertFalse((Path(folder)/'snapshot.json').exists())
+ def test_a_verified_noise_change_reaches_api_state_without_a_device_read(self):
+  # GET /api/state must show the verified level at once, not the old one until the next read (a client would snap back).
+  c=self.ctl();c.cache=state([device(PC,True,True)]);c.hub.ingest(dict(reachable=True,devices=[device(PC,True,True)],noise=dict(level=7,enabled=True),controllers=[dict(controller='pc',reachable=True,observed=1)]))
+  class NoiseClient(Fake):
+   def request(self,*a,**k):return b'\x40\x24\x01'
+   def set_noise(self,level,enabled):return dict(level=level,enabled=enabled)
+   def status(self,**kwargs):raise ProtocolError('read failed')
+  self.act(c,NoiseClient([device(PC,True,True)]),dict(action='noise',level=4,enabled=True))
+  self.assertEqual(c.hub.snapshot()['headset']['noise'],dict(level=4,enabled=True))
  def test_fresh_overview_forced_after_headset_unreachable(self):
   c=self.ctl(True);c.cache=state([device(PC,True,True)]);clock=Clock()
   stale=dict(roles={},controllers=[dict(controller='pc',reachable=True,devices=[device(PC,True,True)])],devices=[],battery=1)

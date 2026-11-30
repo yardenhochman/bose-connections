@@ -179,6 +179,11 @@ class Hub:
             for listener in list(self.listeners):
                 try:listener('link',value)
                 except Exception:pass
+    def set_noise(self,noise):
+        """A verified noise change with no device read: only the headset's noise moves; the read keeps its age."""
+        with self.cond:
+            if self.read:self.read=dict(self.read,noise=noise)
+            self.touch()
     def set_audio(self,sink,default):
         with self.cond:
             value=dict(sink=sink or None,default=bool(sink) and bool(default))
