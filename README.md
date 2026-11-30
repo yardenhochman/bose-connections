@@ -361,7 +361,7 @@ addresses). The in-app web page reaches it as `/api/switch` through the same
 python3 -m unittest discover -s tests -v
 ```
 
-The 130 tests use simulated transports and have no hardware side effects.
+The tests use simulated transports and have no hardware side effects.
 `tests/test_state_machine.py` drives the state machine through `tests/fakeworld.py`: a simulated headset, BlueZ link
 and PipeWire sink shared by three real controllers on a fake clock. It covers every transition, the long-poll, the
 watchers' parsing and restarts, and `?wait=1`. `python3 tests/smoke_switch.py` runs the real HTTP server on a random
@@ -369,7 +369,8 @@ loopback port over that world and prints the step timings. Seventeen run
 `/api/switch` through every scenario in `tests/switch-contract.json`, with and without the
 Linux sink step and relayed through an Android-shaped phone, with a fake clock and a fake `Audio`. They check texts, connect
 counts, the final slots, the default sink and the single `bose.switch` log line.
-`tests/test_omarchy_contract.py` runs `tests/bose_model.qml` offscreen
+`tests/test_architecture.py` enforces the module and naming rules of
+[docs/architecture.md](docs/architecture.md). `tests/test_omarchy_contract.py` runs `tests/bose_model.qml` offscreen
 (`QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 qml6 tests/bose_model.qml`). It drives
 the Omarchy popup model through the same scenarios, the shared machine tables and the queued-input cases, and is
 skipped when `qml6` is missing. `QT_QPA_PLATFORM=offscreen qml6 tests/render_popup.qml -- <folder>` renders the
