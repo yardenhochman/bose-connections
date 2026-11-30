@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Local GUI and authenticated symmetric relay for the personal Bose controller."""
-import argparse, concurrent.futures, contextlib, functools, hmac, http.client, ipaddress, json, logging, os, queue, re, shutil, socket, subprocess, sys, threading, time
+import argparse, concurrent.futures, contextlib, functools, hmac, http.client, ipaddress, json, logging, os, queue, re, shutil, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.request import Request,urlopen
 from urllib.parse import urlsplit, parse_qs
 from protocol import connection, mac_bytes, ProtocolError, ActionUnconfirmed, validate_noise
 from statemachine import Hub, Operation, STEPS, LABELS, ROLES, BluezWatcher, PactlWatcher, ReadScheduler, redact, config_roles

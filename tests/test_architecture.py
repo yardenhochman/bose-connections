@@ -20,6 +20,16 @@ class Layers(unittest.TestCase):
         for name,allowed in LAYERS.items():
             self.assertLessEqual(local_imports(name),allowed,name)
 
+    def test_no_unused_imports(self):
+        """An import nothing uses is a dead dependency (the controller carried urllib and socket after their callers left)."""
+        unused=[]
+        for name in PY:
+            src=(ROOT/name).read_text()
+            for node in ast.walk(ast.parse(src)):
+                if isinstance(node,(ast.Import,ast.ImportFrom)):
+                    unused+=[f'{name}: {a}' for a in ((x.asname or x.name).split('.')[0] for x in node.names) if len(re.findall(rf'\b{re.escape(a)}\b',src))<2]
+        self.assertEqual(unused,[])
+
 class SingleSources(unittest.TestCase):
     def source(self,name):return (ROOT/name).read_text()
     def test_redaction_has_one_implementation(self):
