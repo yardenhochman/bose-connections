@@ -1,5 +1,5 @@
 """Settled conventions, enforced (docs/architecture.md). Each test names the rule it keeps from coming back."""
-import ast,io,json,logging,re,sys,tempfile,unittest
+import ast,io,json,logging,os,re,sys,tempfile,unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -72,6 +72,15 @@ class FrontEndWords(unittest.TestCase):
         missing=[f'{front}: {part!r}' for front,globs in self.FRONTS.items() for text in [self.sources(globs)] for word in words
                  for part in filter(None,(s.strip(' ') for s in re.split(r'\{\w+\}',word))) if part not in text]
         self.assertEqual(missing,[])
+
+class Toolchain(unittest.TestCase):
+    """With BOSE_REQUIRE_ALL (CI), a missing tool fails here instead of silently skipping a port's tests."""
+    @unittest.skipUnless(os.environ.get('BOSE_REQUIRE_ALL'),'only where every port must be tested')
+    def test_every_port_can_be_tested(self):
+        sys.path.insert(0,str(ROOT/'tests'));import shutil,test_android_contract
+        self.assertTrue(shutil.which('node'),'node (dashboard machines)')
+        self.assertTrue(shutil.which('qml6'),'qml6 (Omarchy popup harness)')
+        self.assertTrue(test_android_contract.JAVAC and test_android_contract.JAVA,'JDK (Android tests)')
 
 class Behaviour(unittest.TestCase):
     def test_timing_log_never_carries_an_address(self):

@@ -4,14 +4,45 @@ permissions:
   contents: read
 jobs:
   python:
+    # Python, the Android JVM tests, the web machine tables and the Omarchy popup harness. BOSE_REQUIRE_ALL turns a
+    # missing tool into a failure instead of a skip (tests/test_architecture.py Toolchain).
     runs-on: ubuntu-latest
     strategy:
       matrix:
         python: ['3.12', '3.13']
+    env:
+      BOSE_REQUIRE_ALL: '1'
+      QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qml-qt6 qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-shapes qml6-module-qtquick-window qml6-module-qtqml-workerscript
       - run: python -m unittest discover -s tests -v
-      - run: python -m py_compile controller.py protocol.py configure.py build_android.py install_mac.py
+  gui:
+    # The dashboard in headless Chrome against scripted controllers (tests/gui-fixtures.cjs).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: CHROMIUM_PATH="$(command -v google-chrome || command -v chromium)" node tests/gui-fixtures.cjs
+  mac:
+    # The Mac menu's machines (tests/mac/MachinesTest.m) compile and run only on macOS.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest tests.test_mac_contract -v
