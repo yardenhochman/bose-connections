@@ -10,7 +10,7 @@ static const NSTimeInterval BoseChangeDeadline=160,BoseNoiseDeadline=20,BoseRead
 // Texts of the input rule shared with web/app.js (docs/state-machines.md 5, 6b).
 static NSString *const BoseRequestTimeout=@"Controller timed out";
 static NSString *const BoseNoiseDropped=@"Noise change not sent: the headphones aren’t reachable now",*const BoseHeldChange=@"applies when the change ends",*const BoseHeldSwitch=@"applies when the switch ends";
-static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*const BoseErrTimeout=@"Took too long to switch",*const BoseErrUnverified=@"The headphones didn’t confirm the switch",*const BoseErrKeepOne=@"Can’t replace that one: keep a phone, PC or Mac connected",*const BoseErrNoAudio=@"Connected, but no sound from the headphones",*const BoseErrAudioNotMoved=@"Headphones connected, but PC audio didn’t switch",*const BoseErrForgotten=@"The headphones forgot this PC · hold their Bluetooth button until “Ready to connect”";
+static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*const BoseErrTimeout=@"Took too long to switch",*const BoseErrUnverified=@"The headphones didn’t confirm the switch",*const BoseErrKeepOne=@"Can’t replace that one: keep a phone, PC or Mac connected",*const BoseErrNoAudio=@"Connected, but no sound from the headphones",*const BoseErrAudioNotMoved=@"Headphones connected, but PC audio didn’t switch",*const BoseErrForgotten=@"The headphones forgot this PC · hold their Bluetooth button until “Ready to connect”",*const BoseErrAdapterStuck=@"This PC’s Bluetooth is stuck · turn it off and on";
 @interface WeakScript : NSObject <WKScriptMessageHandler>
 @property (weak) id<WKScriptMessageHandler> target;
 @end
@@ -262,7 +262,7 @@ static NSString *const BoseErrUnreachable=@"Couldn’t reach the headphones",*co
 // A change ended: unless it brought its verified state, the menu may show the state from before it, so one read follows (pump sends it at idle).
 - (void)changeEnded:(BOOL)failed state:(NSDictionary *)state {if(BoseRefreshWanted(failed?@"change-failed":state?@"change-ok-with-state":@"change-ok-without-state",NO))self.refreshWanted=YES;}
 - (NSString *)failureText:(NSDictionary *)json error:(NSString *)error retry:(BOOL)retry {
- NSDictionary *texts=@{@"unreachable":BoseErrUnreachable,@"timeout":BoseErrTimeout,@"unverified":BoseErrUnverified,@"keep_one":BoseErrKeepOne,@"no_audio":BoseErrNoAudio,@"audio_not_moved":BoseErrAudioNotMoved,@"forgotten":BoseErrForgotten};
+ NSDictionary *texts=@{@"unreachable":BoseErrUnreachable,@"timeout":BoseErrTimeout,@"unverified":BoseErrUnverified,@"keep_one":BoseErrKeepOne,@"no_audio":BoseErrNoAudio,@"audio_not_moved":BoseErrAudioNotMoved,@"forgotten":BoseErrForgotten,@"adapter_stuck":BoseErrAdapterStuck};
  NSString *key=json[@"error_key"];NSString *text=[key isKindOfClass:[NSString class]]?texts[key]:nil;
  if(!text&&[json[@"error_key"] isEqual:@"busy"])text=BoseBusy;
  if(!text)text=[error containsString:@"timed out"]?BoseErrTimeout:BoseErrUnreachable;

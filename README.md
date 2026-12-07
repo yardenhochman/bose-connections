@@ -237,11 +237,17 @@ waits for the running one, then reads afresh.
    (median 4 s). The spread is the headset's own connect; it took 2–9.6 s to confirm. Before 0.7, one tap in four
    failed in 0.7 s, because the phone redialled the control channel 30 ms after closing it. 0.7 redials quick
    refusals.
+   **Stuck adapter (Linux PC).** An absent headset is answered within about 5 s (`br-connection-page-timeout`). When
+   BlueZ gives no answer to `Connect` for 15 s, this PC's Bluetooth is stuck (2026-12-07: every page hung until a power
+   cycle, then linked in 2 s; what wedged it is not proven). The switch then power-cycles the adapter once and pages
+   again, unless a device is connected, a scan is running, or a user unit matching the config's `reset_hold_units`
+   (list of `systemctl --user` patterns) is active: a reset can leave another app's BLE scan hanging. Then, or when the
+   reset does not help, the reply is `adapter_stuck` at once. Each case logs one `bose.adapter stuck` line with the reason.
 6. One 150 s deadline (`timeout`); reads and the relay timeout are bounded by the time left,
    and the web and Omarchy clients wait 160 s. Success:
    `{ok:true, verified:true, message:"Playing on Bose 700", state:<overview>}`. Failure:
    `{ok:false, error_key, error:<contract text>, detail:<raw reason>}` with keys
-   `unreachable`, `timeout`, `unverified`, `keep_one`, `no_audio`, `audio_not_moved`, `forgotten`.
+   `unreachable`, `timeout`, `unverified`, `keep_one`, `no_audio`, `audio_not_moved`, `forgotten`, `adapter_stuck`.
 
 `POST /api/override` also accepts optional `source` and `request_id` (absent = `unknown`),
 and its connect/disconnect failures now carry `error_key` and the contract `error` text

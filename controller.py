@@ -30,14 +30,15 @@ SOURCES=('android-app','android-tile','omarchy','web','mac-menu','mac-popover','
 MESSAGES={'pending':'Connecting…','replacing':'Replacing {label}…','ok':'Playing on Bose 700','busy':'Both slots busy · choose one to replace',
     'replace':'Replace {label}','retry_hint':' · tap to retry','errors':{'unreachable':'Couldn’t reach the headphones','timeout':'Took too long to switch',
     'unverified':'The headphones didn’t confirm the switch','keep_one':'Can’t replace that one: keep a phone, PC or Mac connected',
-    'no_audio':'Connected, but no sound from the headphones','audio_not_moved':'Headphones connected, but PC audio didn’t switch','forgotten':'The headphones forgot this PC · hold their Bluetooth button until “Ready to connect”'}}
+    'no_audio':'Connected, but no sound from the headphones','audio_not_moved':'Headphones connected, but PC audio didn’t switch','forgotten':'The headphones forgot this PC · hold their Bluetooth button until “Ready to connect”',
+    'adapter_stuck':'This PC’s Bluetooth is stuck · turn it off and on'}}
 REQUEST_ID=re.compile(r'[A-Za-z0-9_-]{1,32}')
 AUTO_RELEASE=('desk','couch')  # ?wait=1 callers that keep the phone (contract expect_desk); the non-blocking API always does
 SWITCH_DEADLINE=150.0  # contract rules.deadline_seconds
 PAGE_WAIT=45.0;PAGE_GAP=3.0;SINK_WAIT=6.0  # Linux: page BlueZ every 3 s for up to 45 s; wait up to 6 s for the sink per recovery step
 RESEND_MIN=30.0  # start a resend only with this much of the deadline left (worst-case connect)
 REPAIR_WAIT=120.0  # how long the PC waits for the headset to enter pairing mode after a refused key
-COST=dict(page=17,a2dp=12,relink=25,restart=17)  # worst-case seconds of a blocking step: start it only when it can finish in time
+COST=dict(page=17,reset=80,a2dp=12,relink=25,restart=17)  # worst-case seconds of a blocking step: start it only when it can finish in time
 A2DP_SINK='0000110b-0000-1000-8000-00805f9b34fb'
 class HeadsetUnreachable(ProtocolError):
     """Raised only before any command was sent, so another controller may safely be tried."""
@@ -104,8 +105,8 @@ REPAIR_READS=3  # switch passes after a same-tap re-pair while the headset's dev
 
 class Audio:
     """This PC's BlueZ link to the headset and its PipeWire sink (ported from the desk bar). Tests pass a fake with the same methods."""
-    def __init__(self,headset,adapter='hci0'):
-        self.headset=headset.upper();self.path=bluez_device(adapter,self.headset)
+    def __init__(self,headset,adapter='hci0',hold_units=()):
+        self.headset=headset.upper();self.path=bluez_device(adapter,self.headset);self.hold_units=tuple(hold_units)
     def run(self,argv,timeout=4):
         try:
             done=subprocess.run(argv,capture_output=True,text=True,timeout=timeout)
@@ -118,6 +119,33 @@ class Audio:
         try:return bluez_linked(self.path)
         except (subprocess.SubprocessError,OSError):return False
     def page(self):return self.bluez('Connect',timeout=15)
+    def reset_blockers(self):
+        """Who a Bluetooth power cycle would hurt: connected devices, a running scan (2026-12-07: a reset left another app's
+        scan hanging), or an active user unit from the config's `reset_hold_units`. An unreadable state blocks too."""
+        adapter=self.path.rsplit('/',1)[0];found=[]
+        code,out,err=self.run(['busctl','--json=short','call','org.bluez','/','org.freedesktop.DBus.ObjectManager','GetManagedObjects'])
+        try:
+            if code:raise ValueError(err or 'no answer')
+            objects=json.loads(out)['data'][0]
+            if objects[adapter]['org.bluez.Adapter1']['Discovering']['data']:found.append('scan running')
+            count=sum(1 for path,o in objects.items() if path.startswith(adapter+'/') and o.get('org.bluez.Device1',{}).get('Connected',{}).get('data'))
+            if count:found.append(f'{count} connected')
+        except (ValueError,KeyError,IndexError,TypeError,AttributeError) as e:found.append(f'BlueZ state unreadable: {e!r}')
+        if self.hold_units:
+            code,out,err=self.run(['systemctl','--user','list-units','--state=active','--plain','--no-legend',*self.hold_units])
+            if code:found.append('units unreadable: '+err)
+            found+=[line.split()[0] for line in out.splitlines() if line.strip()]
+        return found
+    def power_cycle(self):
+        """Adapter off and on. Always ends by asking for on; returns '' or why it is not back."""
+        adapter=self.path.rsplit('/',1)[0]
+        def power(value):return self.run(['busctl','--timeout=18','set-property','org.bluez',adapter,'org.bluez.Adapter1','Powered','b',value],20)
+        off=power('false');time.sleep(1)  # off took 12 s on 2026-12-07: it waits for the stuck connect
+        for _ in range(2):
+            on=power('true')
+            if on[0]==0:return '' if off[0]==0 else 'power off failed: '+off[2]
+            time.sleep(1)
+        return 'power on failed: '+on[2]
     def connect_a2dp(self):
         # A card stuck on a headset (HFP) profile only needs its profile switched; with no card, ask BlueZ for A2DP.
         if self.run(['pactl','set-card-profile','bluez_card.'+self.headset.replace(':','_'),'a2dp-sink'])[0]==0:return ''
@@ -196,12 +224,29 @@ def ensure_flowing(audio,sink,end):
         time.sleep(.2)
         if audio.transport()=='active':return 'chime'
     raise SwitchError('no_audio','A2DP transport stayed '+(audio.transport() or 'absent')+' with a chime playing')
+def stalled(error):
+    """Connect got no answer at all. An absent headset is answered within about 5 s (br-connection-page-timeout)."""
+    return 'timed out' in error.lower()
+def page_once(audio,end):
+    """One page. If BlueZ never answers it, this PC's Bluetooth is stuck (2026-12-07: every page hung until a power cycle):
+    power-cycle it when nobody else uses it and page again, else fail now as adapter_stuck instead of paging on."""
+    error=audio.page()
+    if not stalled(error) or audio.linked():return error
+    blockers=audio.reset_blockers()
+    if end-time.monotonic()<COST['reset']:blockers=blockers+['too little time left']
+    if blockers:
+        TIMING.warning('bose.adapter stuck: Connect unanswered (%s); not reset: %s',error,', '.join(blockers))
+        raise SwitchError('adapter_stuck','Bluetooth stuck; not reset: '+', '.join(blockers))
+    start=time.monotonic();failed=audio.power_cycle();error=failed or audio.page();linked=audio.linked()
+    TIMING.warning('bose.adapter stuck: Connect unanswered; power cycle and page took %.2fs linked=%s result=%s',time.monotonic()-start,linked,error or 'ok')
+    if not linked and (failed or stalled(error)):raise SwitchError('adapter_stuck','Bluetooth still stuck after a power cycle: '+error)
+    return error
 def page_until_linked(audio,end):
     """Page the headset from BlueZ every PAGE_GAP s for up to PAGE_WAIT s while this PC has no link."""
     stop=min(time.monotonic()+PAGE_WAIT,end);busy=False
     while True:
         if end-time.monotonic()<COST['page']:raise SwitchError('timeout','Deadline reached while paging the headset')
-        error=audio.page()
+        error=page_once(audio,end)
         if audio.linked():return
         busy=busy or 'busy' in error.lower()
         if time.monotonic()+PAGE_GAP>stop or end-time.monotonic()<PAGE_GAP+COST['page']:
@@ -339,6 +384,7 @@ class Controller:
             def restore():
                 with self.discovery_lock:
                     try:subprocess.run(base+['set-property','org.bluez',path,'org.bluez.Adapter1','Discoverable','b',str(self.discovery_restore).lower()],capture_output=True,timeout=2,check=True)
+                    except (subprocess.SubprocessError,OSError) as e:TIMING.warning('bose.adapter visibility not restored; BlueZ ends it after its own timeout: %s',e)
                     finally:self.discovery_restore=None;self.discovery_timer=None
             self.discovery_timer=threading.Timer(30,restore);self.discovery_timer.daemon=True;self.discovery_timer.start()
         return dict(ok=True)
@@ -786,7 +832,7 @@ class Controller:
         threading.Thread(target=run,daemon=True).start()
     def switch_audio(self):
         if self.audio is None:
-            self.audio=Audio(self.config['headset'],self.config.get('adapter','hci0')) if sys.platform.startswith('linux') and shutil.which('pactl') else False
+            self.audio=Audio(self.config['headset'],self.config.get('adapter','hci0'),self.config.get('reset_hold_units',())) if sys.platform.startswith('linux') and shutil.which('pactl') else False
         return self.audio or None
     @staticmethod
     def held(view):return [d for d in view.get('devices',[]) if d.get('connected')] if view.get('reachable') else []
@@ -838,7 +884,7 @@ class Controller:
         connecting()
         if audio and len(held)<2 and left()>=COST['page']:
             # A slot is free: this PC pages the headset itself first (one BlueZ page, seconds; QA 11-10).
-            audio.page()
+            page_once(audio,end)
             if audio.linked():
                 fresh=self.overview(budget=max(1.0,left()))
                 if not fresh.get('reachable'):
@@ -872,7 +918,7 @@ class Controller:
         """The connect stayed unconfirmed with a slot free: page from this PC every 3 s up to 45 s, failing as unverified."""
         try:page_until_linked(audio,end)
         except SwitchError as e:
-            raise SwitchError('timeout' if e.key=='timeout' else 'unverified',raw+'; '+str(e)) from e
+            raise SwitchError(e.key if e.key in ('timeout','adapter_stuck') else 'unverified',raw+'; '+str(e)) from e
         fresh=self.overview(wait_all=False,budget=max(1.0,end-time.monotonic()))
         return self.switch_done(fresh if fresh.get('reachable') else self.known_state(),end,op,audio)
     def release_choice(self,held,role):

@@ -16,6 +16,7 @@ public class Switcher {
   MESSAGES.put("errors.unverified","The headphones didn’t confirm the switch");MESSAGES.put("errors.keep_one","Can’t replace that one: keep a phone, PC or Mac connected");
   MESSAGES.put("errors.no_audio","Connected, but no sound from the headphones");MESSAGES.put("errors.audio_not_moved","Headphones connected, but PC audio didn’t switch");
   MESSAGES.put("errors.forgotten","The headphones forgot this PC · hold their Bluetooth button until “Ready to connect”");
+  MESSAGES.put("errors.adapter_stuck","This PC’s Bluetooth is stuck · turn it off and on");
  }
  static final Map<String,String> LABELS=new HashMap<>();
  static{LABELS.put("phone","Phone");LABELS.put("mac","Mac");LABELS.put("pc","PC");}

@@ -597,6 +597,40 @@ class SwitchTests(unittest.TestCase):
   pc,phone,h=self.rig([PHONE],['unreachable'])
   result,_,_=self.run_switch(pc,{'source':'web'});pc.status_pool.shutdown(wait=True)
   self.assertEqual(result['error_key'],'unreachable');self.assertGreaterEqual(pc.audio.pages,10);self.assertLessEqual(self.clock.now-1000,controller.PAGE_WAIT+1)
+ def stuck(self,blockers=(),cured=True,error='Call failed: Connection timed out'):
+  """2026-12-07: BlueZ never answers Connect (15 s each) until the adapter is power-cycled."""
+  pc,phone,h=self.rig([PHONE],[]);a=pc.audio;a.cycles=0
+  def page():
+   a.pages+=1
+   if a.cycles and cured:h.devices=[dict(d,connected=d['connected'] or d['address']==PC) for d in h.devices];return ''
+   self.clock.sleep(15);return error
+  def cycle():a.cycles+=1;return ''
+  a.page=page;a.power_cycle=cycle;a.reset_blockers=lambda:list(blockers)
+  started=self.clock.now;result,line,lines=self.run_switch(pc,{'source':'web'});pc.status_pool.shutdown(wait=True)
+  return result,line,lines,a,h,self.clock.now-started
+ def test_stuck_adapter_is_power_cycled_once_and_the_switch_goes_on(self):
+  result,_,lines,a,h,_=self.stuck()
+  self.assertTrue(result['ok'],result);self.assertEqual((a.cycles,a.pages,h.connects),(1,2,0));self.assertTrue(any('bose.adapter stuck' in l for l in lines))
+ def test_stuck_adapter_in_use_fails_fast_without_a_reset(self):
+  result,line,_,a,h,took=self.stuck(['1 connected'])
+  self.assertEqual((result['error_key'],a.cycles,a.pages,h.connects),('adapter_stuck',0,1,0));self.assertLess(took,20)
+  self.assertIn('outcome=error:adapter_stuck',line);self.assertIn('1 connected',result['detail'])
+ def test_adapter_still_stuck_after_one_reset_gives_up(self):
+  result,_,_,a,_,_=self.stuck(cured=False);self.assertEqual((result['error_key'],a.cycles,a.pages),('adapter_stuck',1,2))
+ def test_absent_headset_never_resets_the_adapter(self):
+  self.assertEqual(self.stuck(error='Call failed: br-connection-page-timeout')[3].cycles,0)
+ def test_reset_blockers(self):
+  a=controller.Audio(PC,hold_units=['game-*.service'])
+  def world(scan,connected,units='',code=0):
+   objects={'/org/bluez/hci0':{'org.bluez.Adapter1':{'Discovering':{'data':scan}}},'/org/bluez/hci0/dev_X':{'org.bluez.Device1':{'Connected':{'data':connected}}}}
+   return lambda argv,timeout=4:(0,units,'') if argv[0]=='systemctl' else (code,json.dumps({'data':[objects]}),'')
+  for args,expected in (((False,False),[]),((True,False),['scan running']),((False,True),['1 connected']),((False,False,'game-1.service loaded active running X'),['game-1.service'])):
+   a.run=world(*args);self.assertEqual(a.reset_blockers(),expected)
+  a.run=world(False,False,'',1);self.assertTrue(a.reset_blockers(),'an unreadable state blocks the reset')
+ def test_power_cycle_retries_power_on(self):
+  a=controller.Audio(PC);calls=[];replies=iter([(0,'',''),(1,'','busy'),(0,'','')])
+  a.run=lambda argv,timeout=4:(calls.append(argv[-1]),next(replies))[1]
+  self.assertEqual(a.power_cycle(),'');self.assertEqual(calls,['false','true','true'])
  def test_refused_key_replies_forgotten_and_starts_one_repair(self):
   # 2026-11-09: the link comes up, the headset refuses the PC's stored key; reply at once and re-pair in the background.
   pc,phone,h=self.rig([PHONE],['unreachable']);pc.audio.key_refused=lambda since:True;repairs=[]

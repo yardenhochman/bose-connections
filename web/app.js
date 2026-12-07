@@ -149,7 +149,7 @@ function settleSlots(order,devices){
 const labels={pc:'PC',phone:'Phone',mac:'Mac'};
 const roleIds=['pc','phone','mac'];
 const MSG={pending:'Connecting…',replacing:'Replacing {label}…',ok:'Playing on Bose 700',busy:'Both slots busy · choose one to replace',replace:'Replace {label}',retry_hint:' · tap to retry',
- errors:{unreachable:'Couldn’t reach the headphones',timeout:'Took too long to switch',unverified:'The headphones didn’t confirm the switch',keep_one:'Can’t replace that one: keep a phone, PC or Mac connected',no_audio:'Connected, but no sound from the headphones',audio_not_moved:'Headphones connected, but PC audio didn’t switch',forgotten:'The headphones forgot this PC · hold their Bluetooth button until “Ready to connect”'}};
+ errors:{unreachable:'Couldn’t reach the headphones',timeout:'Took too long to switch',unverified:'The headphones didn’t confirm the switch',keep_one:'Can’t replace that one: keep a phone, PC or Mac connected',no_audio:'Connected, but no sound from the headphones',audio_not_moved:'Headphones connected, but PC audio didn’t switch',forgotten:'The headphones forgot this PC · hold their Bluetooth button until “Ready to connect”',adapter_stuck:'This PC’s Bluetooth is stuck · turn it off and on'}};
 const QUEUED_HERE='Use here queued · tap to cancel';
 const SOURCE_WORDS={desk:'the desk bar',couch:'the couch',web:'the dashboard','mac-popover':'the Mac','mac-menu':'the Mac','android-app':'the phone','android-tile':'the phone',omarchy:'the PC popup',repair:'a re-pair'};
 const CHIP={connected:['Connected','ok'],connecting:['Connecting…','pending'],releasing:['Releasing…','pending'],disconnecting:['Disconnecting…','pending'],free:['Free','idle'],unknown:['Unknown','idle'],disconnected:['Not connected','idle']};
