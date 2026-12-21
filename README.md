@@ -89,7 +89,8 @@ Each device that talks to the headset runs a **controller**: the PC, the Mac and
 ### Linux or macOS: the dashboard
 
 Pair the headset in your system Bluetooth settings first and note its Bluetooth address. Then create a local-only
-config (replace the example address) and start the controller:
+config (replace the example address; on a Mac use `--id mac`, see the macOS section) and start the
+controller:
 
 ```sh
 python3 configure.py --id pc --headset AA:BB:CC:DD:EE:FF
