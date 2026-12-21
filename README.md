@@ -12,7 +12,7 @@ It is an independent community project, not affiliated with Bose, and supports n
   slots are busy, it asks which device to replace instead of guessing.
 - **Both slots at a glance**: the two connected devices, the other saved devices, battery, and a Connect or
   Disconnect button for each.
-- **Noise cancellation**: levels 0–10 and Off, read back from the headset. The slider applies when you let go;
+- **Noise cancellation**: levels 0–10 and Off with an on/off switch, read back from the headset. The slider applies when you let go;
   during a switch the chosen level shows at once and applies when the switch ends.
 - **Only confirmed state**: a change shows as pending at once and settles only when the headset confirms it; a failed
   or unconfirmed change reverts to the verified state. Pending and queued changes look different from verified ones.
@@ -106,14 +106,15 @@ setting, so a powered but non-connectable adapter still accepts the headset. `ad
 
 ### macOS: the menu-bar app
 
-Create a config with `--id mac`, then install:
+Create the config with `--id mac` (on a Mac, use that in place of `--id pc` above; `configure.py` refuses to
+overwrite an existing config), then install:
 
 ```sh
 python3 install_mac.py --config ~/.local/state/bose-control/config.json
 ```
 
 This installs `~/Applications/Bose Connections.app` and a per-user LaunchAgent, `local.bose.connections`. A
-headphones icon appears in the menu bar: click it for the compact popover, or right-click for the native menu, whose
+headphones icon appears in the menu bar: click it for the compact popover, which opens the full dashboard, or right-click for the native menu, whose
 first item, **Use on this Mac**, moves the headphones here and offers **Replace <device>** when both slots are busy.
 Allow Bluetooth when macOS asks. IOBluetooth calls run on the Python main thread inside the native app, so macOS
 attributes the Bluetooth permission to the app; running the controller directly over SSH is not equivalent.
@@ -186,7 +187,8 @@ through public port forwarding.
 
 The headset is the source of truth for its saved devices and active connections. Each controller keeps a private,
 timestamped `snapshot.json` so a menu can show the last-known list at once; it then reads the headset directly or
-through a peer. Every connection change reads the headset before and after, verifies the result, and never sends an
+through a peer; that cache never replaces the fresh reads around a change. Every connection change reads the headset
+before and after, preserves a known control device, verifies the result, and never sends an
 ambiguous command a second time through another peer. A controller with no OS Bluetooth link never reports its own
 device as connected, even when the headset's list still shows it, and never appears in a last-known slot. When no controller can reach the headset, the
 dashboard says so and gives each controller's reason (not connected, app not running, no answer).
