@@ -75,8 +75,8 @@ poll naming another boot is answered at once.
               "noise": {"level": 10, "enabled": true}, "product": "Bose 700",
               "controllers": [{"id": "pc", "state": "here"}, {"id": "phone", "state": "available"},
                               {"id": "mac", "state": "offline", "reason": "Headset is not connected to this Mac"}]},
-  "slots": [{"address": "…", "role": "phone", "label": "Phone", "name": "Yarden's S22 Ultra", "state": "connected"},
-            {"address": "…", "role": "pc", "label": "PC", "name": "yarden-omarchy", "state": "connecting"}],
+  "slots": [{"address": "…", "role": "phone", "label": "Phone", "name": "Android phone", "state": "connected"},
+            {"address": "…", "role": "pc", "label": "PC", "name": "Desktop PC", "state": "connecting"}],
   "devices": [{"address": "…", "role": "mac", "label": "Mac", "name": "…", "state": "disconnected"}],
   "audio": {"sink": "bluez_output.….1", "default": true},
   "operation": {

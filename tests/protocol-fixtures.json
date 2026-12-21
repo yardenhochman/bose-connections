@@ -23,7 +23,7 @@
   {"name": "nine bytes: empty name falls back to the address", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee01010000", "expect": {"address": "AA:BB:CC:DD:EE:01", "name": "AA:BB:CC:DD:EE:01", "connected": true, "current": false}},
   {"name": "NUL first: empty name falls back to the address", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee01010000006a756e6b", "expect": {"address": "AA:BB:CC:DD:EE:01", "name": "AA:BB:CC:DD:EE:01", "connected": true, "current": false}},
   {"name": "name ends at the first NUL", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee01010000506978656c00747261696c696e67", "expect": {"address": "AA:BB:CC:DD:EE:01", "name": "Pixel", "connected": true, "current": false}},
-  {"name": "UTF-8 name", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee0100000059617264656ee280997320e2808fd798d79cd7a4d795d79f", "expect": {"address": "AA:BB:CC:DD:EE:01", "name": "Yarden’s ‏טלפון", "connected": false, "current": false}},
+  {"name": "UTF-8 name", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee0100000044616e61e280997320e2808fd798d79cd7a4d795d79f", "expect": {"address": "AA:BB:CC:DD:EE:01", "name": "Dana’s ‏טלפון", "connected": false, "current": false}},
   {"name": "bytes 7 and 8 are ignored", "address": "AA:BB:CC:DD:EE:01", "payload": "aabbccddee0101ffff58", "expect": {"address": "AA:BB:CC:DD:EE:01", "name": "X", "connected": true, "current": false}}
  ],
  "noise_payload": [
