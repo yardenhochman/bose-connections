@@ -13,7 +13,7 @@ from protocol import ActionUnconfirmed,ProtocolError
 
 PC='AA:AA:AA:AA:AA:AA';PHONE='BB:BB:BB:BB:BB:BB';TV='CC:CC:CC:CC:CC:CC';MAC='DD:DD:DD:DD:DD:DD'
 ROLES={'pc':PC,'phone':PHONE,'mac':MAC}
-NAMES={PC:'yarden-omarchy',PHONE:'Yarden’s S22 Ultra',MAC:'Yarden’s MacBook',TV:'Living room TV'}
+NAMES={PC:'Desktop PC',PHONE:'Android phone',MAC:'MacBook Pro',TV:'Living room TV'}
 SINK='bluez_output.AA_AA_AA_AA_AA_AA.1'
 URLS={'phone':'http://100.64.0.2:8848','mac':'http://100.64.0.3:8848'}
 
