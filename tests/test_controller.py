@@ -35,22 +35,24 @@ class Tests(unittest.TestCase):
   with patch('controller.connection',return_value=fake_connect(fake)),patch('controller.time.sleep'):return self.ctl().local_action(data)
  def test_overview_returns_fresh_status_without_waiting_for_slow_peer(self):
   c=self.ctl();c.config['peers']=[dict(id='phone',name='Phone',url='http://100.64.0.2:8848')]
-  release=threading.Event();started=threading.Event()
+  release=threading.Event();started=threading.Event();finished=threading.Event()
   def slow(*args):
-   started.set();release.wait(2);return dict(controller='phone',reachable=False)
+   started.set();release.wait(2);finished.set();return dict(controller='phone',reachable=False)
   try:
    with patch.object(c,'local_status',return_value=dict(controller='pc',reachable=True,observed=1,devices=[device(PC,True,True)])),patch.object(c,'peer_call',side_effect=slow):
     view=c.overview();self.assertTrue(view['reachable']);self.assertEqual(view['devices'][0]['address'],PC)
-    self.assertTrue(view['controllers'][1].get('checking'));self.assertFalse(release.is_set())
+    self.assertTrue(view['controllers'][1].get('checking'))
+    self.assertTrue(started.wait(1));self.assertFalse(finished.is_set())  # the probe runs in here, while peer_call is the fake
   finally:release.set();c.status_pool.shutdown(wait=True)
  def test_action_does_not_wait_for_unavailable_peer(self):
   c=self.ctl();c.config['peers']=[dict(id='phone',name='Phone',url='http://100.64.0.2:8848')]
-  release=threading.Event()
+  release=threading.Event();started=threading.Event();finished=threading.Event()
   def slow(*args):
-   release.wait(2);return dict(controller='phone',reachable=False)
+   started.set();release.wait(2);finished.set();return dict(controller='phone',reachable=False)
   try:
    with patch.object(c,'local_status',return_value=dict(controller='pc',reachable=True,observed=1,devices=[device(PC,True,True),device(TV,True)])),patch.object(c,'peer_call',side_effect=slow),patch.object(c,'local_action',return_value={'ok':True}) as action:
-    self.assertTrue(c.override(dict(action='disconnect',address=TV))['ok']);action.assert_called_once();self.assertFalse(release.is_set())
+    self.assertTrue(c.override(dict(action='disconnect',address=TV))['ok']);action.assert_called_once()
+    self.assertTrue(started.wait(1));self.assertFalse(finished.is_set())
   finally:release.set();c.status_pool.shutdown(wait=True)
  def test_disconnect_current_waits_for_another_eligible_controller(self):
   c=self.ctl();c.config['peers']=[dict(id='phone',name='Phone',url='http://100.64.0.2:8848')]
@@ -174,7 +176,7 @@ class Tests(unittest.TestCase):
   self.assertEqual(f.calls,[])
  def test_failed_disconnect_never_connects_target(self):
   f=Fake([device(PC,True,True),device(TV,True),device(PHONE,False)],apply=False)
-  with self.assertRaisesRegex(ProtocolError,'Disconnect was not verified'):self.run_action(f,dict(action='connect',address=PHONE,replace=TV))
+  with patch('controller.DISCONNECT_WAIT',.05),self.assertRaisesRegex(ProtocolError,'Disconnect was not verified'):self.run_action(f,dict(action='connect',address=PHONE,replace=TV))
   self.assertEqual(f.calls,[('disconnect',TV)])
  def test_unknown_target_not_sent(self):
   f=Fake([device(PC,True,True)])
