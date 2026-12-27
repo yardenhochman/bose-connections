@@ -756,12 +756,13 @@ class Controller:
             return dict(accepted=False,operation=running.to_json() if running else None,seq=self.hub.seq)
         try:op=self.hub.begin(Operation(source,role,op_id=self.op_id(rid),deadline=SWITCH_DEADLINE))
         except Exception:self.switch_lock.release();raise
+        reply=dict(accepted=True,operation=op.to_json(),seq=self.hub.seq)  # taken before the worker can move the operation on
         def work():
             try:self.run_operation(data,dict(via='local',op=op,auto=True),op,start,source,rid)
             except Exception as e:TIMING.warning('bose.switch worker failed: %s',e)
             finally:self.switch_lock.release()
         threading.Thread(target=work,name='bose-switch-'+op.id,daemon=True).start()
-        return dict(accepted=True,operation=op.to_json(),seq=self.hub.seq)
+        return reply
     def switch_cancel(self,data=None):
         """POST /api/switch/cancel: end a choose phase (nothing else can be cancelled)."""
         with self.hub.cond:
