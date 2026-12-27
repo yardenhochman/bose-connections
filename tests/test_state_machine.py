@@ -369,6 +369,18 @@ class WatcherTests(unittest.TestCase):
         w,_=self.run_watcher(lambda popen:PactlWatcher(hub,A(),popen=popen,which=lambda n:True,backoff=5),[["Event 'change' on client #1","Event 'new' on sink #57"]],
                              lambda:hub.audio=={'sink':SINK,'default':True})
         self.assertEqual(hub.audio,{'sink':SINK,'default':True});self.assertTrue(hub.audio_watched)
+    def test_pactl_watcher_ignores_stream_events(self):
+        # "on sink-input #N" (a stream starting or changing volume) is not a sink event: it must not spawn a pactl read.
+        w=PactlWatcher(Hub(dict(id='pc',roles=dict(ROLES),peers=[])),None)
+        for line,kicks in (("Event 'change' on sink-input #5",False),("Event 'new' on source-output #1",False),("Event 'new' on client #9",False),
+                           ("Event 'new' on sink #57",True),("Event 'change' on server #0",True),("Event 'change' on card #41",True)):
+            with self.subTest(line):w.kick.clear();w.line(line+'\n');self.assertEqual(w.kick.is_set(),kicks)
+    def test_pactl_refresh_sleeps_until_an_event_and_ends_with_stop(self):
+        w=PactlWatcher(Hub(dict(id='pc',roles=dict(ROLES),peers=[])),None);waits=[];real=w.kick.wait
+        def wait(timeout=None):waits.append(timeout);return real(timeout)
+        w.kick.wait=wait;t=threading.Thread(target=w.refresh_loop,daemon=True);t.start();REAL_SLEEP(.05)
+        w.stop();t.join(1);self.assertFalse(t.is_alive(),'stop() must end the refresh thread')
+        self.assertEqual(waits,[None],'no timed wake-ups while nothing happens')
     def test_read_scheduler_reads_on_start_and_on_a_link_change_but_not_during_an_operation(self):
         hub=Hub(dict(id='pc',roles=dict(ROLES),peers=[]));reads=[]
         s=ReadScheduler(hub,lambda:reads.append(1)).start()

@@ -44,7 +44,7 @@ headset read and no OS evidence). The state is decided in this order:
 Inputs: overviews (every read), `local_status`, and two watchers started by the service on Linux. The BlueZ watcher
 runs `gdbus monitor --system` on the headset's `Device1` (`dbus-monitor` / `busctl monitor` as fallbacks) and
 re-reads `Connected` after each restart. The PipeWire watcher runs `pactl subscribe` and re-reads the sinks on each
-event. Both restart when their child exits. Headset reads run at start, after each operation, on a BlueZ link
+sink, server or card event (stream events are ignored). Both restart when their child exits. Headset reads run at start, after each operation, on a BlueZ link
 change, every 20 s while a client long-polled in the last 60 s (120 s otherwise), and never during an operation.
 
 `operation`: `{id, source, target, action, phase, started_at, deadline, steps, result}`.

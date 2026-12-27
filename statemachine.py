@@ -367,16 +367,18 @@ class PactlWatcher(LineWatcher):
         if not self.refresher:self.refresher=threading.Thread(target=self.refresh_loop,name='bose-pactl-refresh',daemon=True);self.refresher.start()
         self.kick.set()
     def line(self,line):
-        if re.search(r"on (sink|server|card)\b",line):self.kick.set()
+        if re.search(r"on (sink|server|card) #",line):self.kick.set()  # not "on sink-input #": a stream, not a sink
     def refresh(self):
         sink=self.audio.sink();default=self.audio.default() if sink else None
         self.hub.set_audio(sink,bool(sink) and default==sink)
     def refresh_loop(self):
         while not self.stopping.is_set():
-            if not self.kick.wait(1.0):continue
+            self.kick.wait()  # an event or stop()
+            if self.stopping.is_set():break
             self.kick.clear();self.stopping.wait(.05)  # coalesce a burst of events
             try:self.refresh()
             except Exception:pass
+    def stop(self):super().stop();self.kick.set()
 
 class ReadScheduler:
     """Headset reads (spec §4): on start, after every operation and on a link change (kick), every READ_ACTIVE s while a
