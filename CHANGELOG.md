@@ -5,7 +5,7 @@ Dated changes, test results and incidents, newest first. The current behaviour i
 
 ## 2026-12-27
 
-- The dashboard reads the headset at once when it opens on old data: open to live state 3.6 s → 1.3 s (median, fake
+- The dashboard reads the headset at once when it opens on old data: open to live state 3.6 s → 0.9 s (median, fake
   0.6 s read). On a Mac controller the page no longer stays on unknown states until Refresh. A hidden idle page stops
   polling.
 - The Linux controller sleeps while idle: 7 → 0 timed wake-ups a second (service process; the 5 s read scheduler tick and the watchers remain). The Mac helper
