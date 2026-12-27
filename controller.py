@@ -276,6 +276,7 @@ def ensure_sink(audio,end,wake=None):
     raise SwitchError('no_audio','Connected, but no audio sink appeared')
 
 MAIN_TASKS=queue.Queue()
+PARENT_CHECK=1.0  # how often the Mac helper checks that the app which started it still runs
 def on_main(func):
     future=concurrent.futures.Future();MAIN_TASKS.put((future,func));return future.result(timeout=90)
 def main_thread_on_mac(method):
@@ -1063,19 +1064,21 @@ def main():
             if not os.environ.get('BOSE_PARENT_PID') or e.errno not in (48,98) or attempt==5:raise
             time.sleep(.5)
     if config.get('mesh_bind'):servers.append(Server((config['mesh_bind'],MESH_PORT),ctl,True))
-    for server in servers:threading.Thread(target=server.serve_forever,daemon=True).start()
+    # Under the Mac app this process watches its parent and hands its ports over quickly; otherwise it sleeps until there is work.
+    parent=os.environ.get('BOSE_PARENT_PID')
+    for server in servers:threading.Thread(target=server.serve_forever,args=(.5 if parent else 3600,),daemon=True).start()
     if sys.platform.startswith('linux'):ctl.start_background()  # the PC hub: watchers and headset read cadence
     print(f'Bose controller GUI: http://127.0.0.1:{GUI_PORT}',flush=True)
     try:
         while True:
             try:
-                future,func=MAIN_TASKS.get(timeout=.2)
+                future,func=MAIN_TASKS.get(timeout=PARENT_CHECK if parent else None)
                 try:future.set_result(func())
                 except Exception as error:future.set_exception(error)
             except queue.Empty:pass
-            parent=os.environ.get('BOSE_PARENT_PID')
             if parent and os.getppid()!=int(parent):break
     except KeyboardInterrupt:pass
     finally:
-        for server in servers:server.shutdown();server.server_close()
+        if parent:
+            for server in servers:server.shutdown();server.server_close()
 if __name__=='__main__':main()

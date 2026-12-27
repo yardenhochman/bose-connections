@@ -11,6 +11,8 @@ plus the GUI fixtures and a macOS job. A suite whose tool is missing (Node, `qml
 
 ## Python suites
 
+- `tests/test_service.py` starts the controller process on a random loopback port (Linux): no idle wake-ups, Ctrl-C, and
+  the Mac helper ending with its parent.
 - `tests/test_state_machine.py` drives the state machine through `tests/fakeworld.py`: a simulated headset, BlueZ
   link and PipeWire sink shared by three real controllers on a fake clock. It covers every transition, the
   long-poll, the watchers' parsing and restarts, and `?wait=1`.

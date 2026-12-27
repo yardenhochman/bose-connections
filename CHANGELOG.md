@@ -3,6 +3,15 @@
 Dated changes, test results and incidents, newest first. The current behaviour is described in
 [README.md](README.md) and [docs/api.md](docs/api.md).
 
+## 2026-12-27
+
+- The dashboard reads the headset at once when it opens on old data: open to live state 3.6 s → 1.3 s (median, fake
+  0.6 s read). On a Mac controller the page no longer stays on unknown states until Refresh. A hidden idle page stops
+  polling.
+- The Linux controller sleeps while idle: 7 → 0 timed wake-ups a second (service process, no watchers). The Mac helper
+  checks its parent once a second instead of five times.
+- PipeWire stream events no longer spawn `pactl` reads.
+
 ## 2026-12-21
 
 - README rewritten for first-time readers. The HTTP API and switch flow moved to [docs/api.md](docs/api.md), the test
