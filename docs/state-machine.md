@@ -113,7 +113,8 @@ popup, the Mac menu, the dashboard's overview mode, desk/couch controls and the 
   (Connected) → immediate state change, no polling.
 - PipeWire: `pactl subscribe` sink events → `audio` field.
 - Headset read: on start, after every operation, on BlueZ link change, and every 20 s while any client
-  long-polls in the last 60 s (every 120 s otherwise). Reads never run concurrently with an operation's own
+  long-polls in the last 60 s (every 120 s otherwise). A page that opens on an older read asks for one itself; a hidden idle page does not
+  poll. Reads never run concurrently with an operation's own
   reads.
 
 ## 5. Logs and timing

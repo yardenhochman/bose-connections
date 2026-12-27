@@ -640,6 +640,35 @@ function overview(connected,noise={level:7,enabled:true},extra={}){
    states.set(scenes.idle());await st.locator('.cup',{hasText:'Desktop PC'}).waitFor({timeout:4000});
    check(stateGets.at(-1).after===states.snap.seq&&stateGets.at(-1).boot==='9f8e7d6c','after and boot follow the new run: '+JSON.stringify(stateGets.at(-1)));}
 
+  // Opening on an old read (docs/state-machines.md 4): the page asks for one headset read at once, and none when the last is
+  // recent. A hidden page with nothing pending stops polling, and catches up as soon as it shows again.
+  {const aged=(age,extra={})=>{const s=scenes.idle();return {...s,headset:{...s.headset,read_age:age},...extra};};
+   const hide=(p,v)=>p.evaluate(v=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>v});document.dispatchEvent(new Event('visibilitychange'));},v);
+   const pg=async(init)=>{const p=await browser.newPage({viewport:{width:390,height:844}});p.on('pageerror',e=>errors.push(e.message));await wire(p);if(init)await p.addInitScript(init);await p.goto(base);await p.locator('.cup').first().waitFor();return p;};
+   states.set(aged(90));let before=overviewCalls,o=await pg();await until(()=>overviewCalls>before,1500);
+   check(overviewCalls===before+1,'Opening on a 90 s old read asks for one read, got '+(overviewCalls-before));await o.close();
+   states.set(aged(null));before=overviewCalls;o=await pg();await until(()=>overviewCalls>before,1500);
+   check(overviewCalls===before+1,'Opening with no read yet (a Mac controller) asks for one read, got '+(overviewCalls-before));await o.close();
+   states.set(aged(5));before=overviewCalls;o=await pg();await sleep(500);
+   check(overviewCalls===before,'Opening on a recent read asks for none, got '+(overviewCalls-before));
+   // st keeps its own poll open on the same fixture: count only what this page sends.
+   let gets=0;o.on('request',r=>{if(new URL(r.url()).pathname==='/api/state')gets++;});
+   await hide(o,true);states.set(aged(5));await sleep(400);gets=0;
+   for(let i=0;i<3;i++){states.set(aged(6+i));await sleep(150);}
+   check(gets===0,'A hidden idle page must not poll, polled '+gets);
+   states.set({...scenes.macphone()});before=overviewCalls;await hide(o,false);
+   await o.locator('.cup',{hasText:'MacBook Pro'}).waitFor({timeout:1500});
+   await o.close();
+   // Work in progress keeps a hidden page polling, so what waits for it still runs.
+   states.set(scenes.connecting());o=await pg();gets=0;o.on('request',r=>{if(new URL(r.url()).pathname==='/api/state')gets++;});
+   await hide(o,true);states.set(scenes.connecting());await sleep(300);states.set(scenes.connecting());await sleep(300);
+   check(gets>=2,'A hidden page keeps following a running operation, polled '+gets);await o.close();
+   // Loaded while hidden (the Mac popover at launch): no headset read until it is shown.
+   states.set(aged(90));before=overviewCalls;o=await pg(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});});await sleep(400);
+   check(overviewCalls===before,'A page loaded hidden asks for no read, got '+(overviewCalls-before));
+   await hide(o,false);await until(()=>overviewCalls>before,1500);
+   check(overviewCalls===before+1,'Showing it asks for one read, got '+(overviewCalls-before));await o.close();states.set(scenes.idle());}
+
   // A late cached read never overwrites live data, and the live snapshot's own controller beats the cached one
   {cachedHandler=async()=>{await sleep(1500);return {json:overview([DEV.pc.address],undefined,{here:'mac',battery:99})};};
    states.set({...scenes.idle(),here:'pc'});
