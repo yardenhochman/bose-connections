@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: CHROMIUM_PATH="$(command -v google-chrome || command -v chromium)" node tests/gui-fixtures.cjs
+      - run: CHROMIUM_PATH="$(command -v google-chrome || command -v chromium)" npm run test:gui
   mac:
     # The Mac menu's machines (tests/mac/MachinesTest.m) compile and run only on macOS.
     runs-on: macos-latest

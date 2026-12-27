@@ -1,1 +1,1 @@
-{"private":true,"scripts":{"test:gui":"node tests/gui-fixtures.cjs"},"devDependencies":{"playwright-core":"^1.56.0"}}
+{"private":true,"scripts":{"test:gui":"node tests/gui-fixtures.cjs && node tests/gui-hidden-edges.cjs"},"devDependencies":{"playwright-core":"^1.56.0"}}

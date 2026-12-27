@@ -144,7 +144,7 @@ still order its operations.
   one `/api/overview` at once (`readIfOld`). Before, the PC started that read up to 5 s later, and a Mac controller, which
   has no read cadence, never did: its page stayed `unknown` until Refresh. A hidden page with nothing pending
   (`restful`) stops polling and fetches the state at once when shown. GUI checks: "Opening on a 90 s old read …" and
-  after.
+  after, and `tests/gui-hidden-edges.cjs`.
 
 **Fixed 2026-11-17 (eb5eb54): a restarted controller stalled the long-poll.** `seq` starts again from 0, so the first
 poll with the old `after` waited out its full 25 s. The snapshot now carries `boot` (`Hub.boot`, a random id per

@@ -680,20 +680,24 @@ function enterState(s){linkSend('snapshot');applySnap(s);readIfOld();follow();se
 const READ_OLD=20; // s: the controller's own read cadence while a page is open (statemachine.py READ_ACTIVE)
 // The page was just opened or shown again: an old (or no) read is replaced by one read now, not at the controller's next
 // tick; a Mac controller has no read cadence of its own. The result arrives through the long-poll.
+let lastAsk=-Infinity; // when this page last asked, so showing and hiding it quickly does not repeat the read
 function readIfOld(){
- const age=ST.snap?.headset?.read_age;
- if(!document.hidden&&!opRunning()&&(age==null||age>READ_OLD))request('/api/overview').catch(()=>{});
+ if(document.hidden||!stateMode()||opRunning()||performance.now()-lastAsk<READ_OLD*1000)return;
+ const age=ST.snap?.headset?.read_age;if(age!=null&&age+since()<=READ_OLD)return;
+ lastAsk=performance.now();request('/api/overview').catch(()=>{lastAsk=-Infinity;});
 }
+document.addEventListener('visibilitychange',readIfOld);
 // Nobody sees the page and nothing of its own waits for the controller: polling would only keep the headset reads fast.
 function restful(){return document.hidden&&!workRunning()&&!queued()&&anc.m.kind==='idle'&&rs.kind==='idle'&&!refreshing&&!refreshWanted;}
 function shownAgain(){return new Promise(r=>document.addEventListener('visibilitychange',function f(){if(!document.hidden){document.removeEventListener('visibilitychange',f);r();}}));}
 async function follow(){
- for(let backoff=1000;;){
-  const back=restful();if(back){await shownAgain();ST.seq=null;} // no `after`: answered at once
+ for(let backoff=1000,back=false;;){
+  if(restful()){await shownAgain();ST.seq=null;back=true;} // no `after`: answered at once
   try{
    const s=await fetchState(ST.seq,25,ST.boot);
    if(s===null){linkSend('gone');refresh();return;} // the controller was replaced by an older one
-   linkSend('snapshot');backoff=1000;applySnap(s);if(back)readIfOld();
+   linkSend('snapshot');backoff=1000;applySnap(s);
+   if(back){back=false;readIfOld();} // the controller may have restarted, or lost its read, meanwhile
   }catch(e){linkSend('error');renderHeader();await sleepMs(backoff);backoff=Math.min(backoff*2,8000);}
  }
 }
