@@ -224,6 +224,19 @@ def ensure_flowing(audio,sink,end):
         time.sleep(.2)
         if audio.transport()=='active':return 'chime'
     raise SwitchError('no_audio','A2DP transport stayed '+(audio.transport() or 'absent')+' with a chime playing')
+DEFAULT_WAIT=3.0
+def make_default(audio,sink,end):
+    """Make the headset sink the default, verified by read-back; returns the sink that took it. Right after a connect the
+    A2DP transport can fail and return within 0.3 s with a new sink (2026-12-28), so look the sink up and set it again."""
+    stop=min(time.monotonic()+DEFAULT_WAIT,end);first=True
+    while True:
+        if sink:
+            if audio.default()==sink:return sink
+            audio.set_default(sink)
+            if audio.default()==sink:return sink
+        if time.monotonic()>=stop:raise SwitchError('audio_not_moved','Default sink read-back differs')
+        if first:TIMING.info('bose.audio default sink not taken; retrying for up to %.0fs',DEFAULT_WAIT);first=False
+        time.sleep(.2);sink=audio.sink()
 def stalled(error):
     """Connect got no answer at all. An absent headset is answered within about 5 s (br-connection-page-timeout)."""
     return 'timed out' in error.lower()
@@ -953,9 +966,7 @@ class Controller:
             if op:op.step('audio')
             if not audio.linked():page_until_linked(audio,end)
             sink=ensure_sink(audio,end,self.hub.wait_audio if self.hub.audio_watched else None)
-            if audio.default()!=sink:
-                audio.set_default(sink)
-                if audio.default()!=sink:raise SwitchError('audio_not_moved','Default sink read-back differs')
+            sink=make_default(audio,sink,end)
             self.hub.set_audio(sink,True)
             ensure_flowing(audio,sink,end)
         return dict(ok=True,verified=True,message=MESSAGES['ok'],state=state)

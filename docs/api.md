@@ -101,7 +101,7 @@ own switch in the app). A second blocking tap waits for the running one, then re
 4. **Audio** (Linux PC with `pactl`). When no controller reaches the headset, or BlueZ has no link after the slot is
    confirmed, the PC pages it (`Device1.Connect` every 3 s, up to 45 s). It then waits for the headset's A2DP sink,
    recovering step by step (select A2DP, reconnect this PC's link, restart WirePlumber only while playback is
-   stopped), and makes it the default sink with a read-back. macOS routes audio itself.
+   stopped), and makes it the default sink with a read-back (retried for up to 3 s). macOS routes audio itself.
 5. **Forgotten pairing (Linux PC).** If this PC's page brings the link up but the headset still refuses everything,
    including its control channel, and BlueZ logged an AVDTP refusal (111 or 13) during the attempt, the headset has
    dropped this PC's link key. Full slots look different: the headset refuses the link itself.

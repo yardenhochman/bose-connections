@@ -595,6 +595,17 @@ class SwitchTests(unittest.TestCase):
   pc,phone,h=self.rig([PC,PHONE],[]);pc.audio.has_sink=False
   result,_,_=self.run_switch(pc,{'source':'omarchy'});pc.status_pool.shutdown(wait=True)
   self.assertEqual(result['error_key'],'no_audio');self.assertLessEqual(self.clock.now-1000,controller.SWITCH_DEADLINE)
+ def test_sink_recreated_while_becoming_default_is_retried(self):
+  # 2026-12-28 18:17: the A2DP transport failed 0.1 s before the read-back and came back 0.1 s after it; the switch had already failed.
+  pc,phone,h=self.rig([PC,PHONE],[]);audio=pc.audio;name=audio.sink();new=name[:-1]+'2';sinks=iter([name,None,new]);sets=[]
+  audio.sink=lambda:next(sinks,new)
+  def set_default(sink):
+   sets.append(sink)
+   if sink==new:audio.current=sink
+  audio.set_default=set_default;start=self.clock.now
+  result,line,_=self.run_switch(pc,{'source':'desk'});pc.status_pool.shutdown(wait=True)
+  self.assertTrue(result['ok'],result);self.assertEqual((sets[0],audio.current),(name,new));self.assertIn('outcome=ok',line)
+  self.assertLessEqual(self.clock.now-start,controller.DEFAULT_WAIT+1)
  def test_unreachable_headset_is_paged_for_45_seconds(self):
   pc,phone,h=self.rig([PHONE],['unreachable'])
   result,_,_=self.run_switch(pc,{'source':'web'});pc.status_pool.shutdown(wait=True)

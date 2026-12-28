@@ -3,6 +3,12 @@
 Dated changes, test results and incidents, newest first. The current behaviour is described in
 [README.md](README.md) and [docs/api.md](docs/api.md).
 
+## 2026-12-28
+
+- Switching to the Linux PC no longer fails with "PC audio didn't switch" when the headphones' audio transport drops and
+  returns just after connecting: the default sink is looked up and set again for up to 3 s. Seen once at 18:17 (transport
+  error 0.1 s before the read-back, back 0.1 s after it; a second press worked). Reproduced with a fake sink only.
+
 ## 2026-12-27
 
 - The dashboard reads the headset at once when it opens on old data: open to live state 3.6 s → 0.9 s (median, fake
